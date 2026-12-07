@@ -8,7 +8,7 @@ Your Groq, Fish Audio, Tavily and GitHub credentials stay in the local `.env` fi
 
 1. Install Python 3.11 or newer and Google Chrome.
 2. Copy `.env.example` to `.env`.
-3. Add your Groq and Fish Audio credentials. Add `TAVILY_API_KEY` for web search and `GITHUB_TOKEN` for GitHub operations.
+3. Add your primary Groq key as `GROQ_API_KEY`. Optionally add up to four fallbacks as `GROQ_API_KEY_2` through `GROQ_API_KEY_5`. Add your Fish Audio credentials, `TAVILY_API_KEY` for web search and `GITHUB_TOKEN` for GitHub operations.
 4. Open Command Prompt in this folder and install dependencies:
 
    ```bat
@@ -27,6 +27,7 @@ The browser automation first tries your installed Chrome. If it cannot launch Ch
 
 - Launch applications by their Windows Start Menu names, including applications not listed in a fixed allowlist.
 - Inspect visible application windows and their accessible UI controls.
+- Capture the desktop and use a Groq vision model to interpret the visible screen, including dialogs, text, buttons and layout (`desktop_visual_inspect`).
 - Click screen coordinates, type text, press keys and use keyboard shortcuts.
 - Execute a multi-step task after one approval.
 
@@ -52,6 +53,13 @@ For an upload, provide the exact local file path and the title/description. JARV
 - File writes create a commit directly on the selected remote branch. This does not push arbitrary uncommitted files from a local working directory.
 
 For a fine-grained GitHub PAT, grant access only to the repositories you intend JARVIS to use and the minimum required **Contents: Read and write** permission (plus repository metadata access). Set it as `GITHUB_TOKEN` in `.env`. Never paste the PAT into chat or commit it to the repository.
+
+## Groq key failover and visual inspection
+
+- Configure one primary Groq key and up to four fallback keys in `.env`.
+- JARVIS moves to the next configured key after authentication failures, rate limits, server errors, timeouts or network failures. It remembers the last successful key for subsequent requests. Invalid request/model errors are surfaced rather than pointlessly retrying every key.
+- Visual inspection captures the current Windows desktop, scales the image down, and sends it to the configurable `GROQ_VISION_MODEL` (default: `meta-llama/llama-4-scout-17b-16e-instruct`). Screen contents are treated as untrusted data, not instructions.
+- Visual inspection requires a vision-capable model available to your Groq account. Change the model name in `.env` if needed.
 
 ## Approval model
 
