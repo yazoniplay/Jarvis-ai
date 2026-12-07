@@ -529,8 +529,28 @@ def groq_stream(q, on_text, task_context=""):
     system += "Only describe an action as completed when verified task-execution results are included below."
     if task_context:
         system += "\n\nGEMINI TASK EXECUTION RESULTS (verified tool outputs; use these to answer the user accurately):\n" + task_context[:16000]
-    resp = groq_request({"model": s["model"], "temperature": s["temperature"], "stream": True,
-                         "messages": [{"role": "system", "content": system}] + ctx_msgs()})
+    messages = [{"role": "system", "content": system}] + ctx_msgs()
+    try:
+        resp = groq_request({"model": s["model"], "temperature": s["temperature"], "stream": True,
+                             "messages": messages})
+    except RuntimeError as exc:
+        # Groq remains primary. If every configured Groq key is rate-limited,
+        # use Gemini for this chat reply instead of imposing a local cooldown.
+        if "HTTP 429" not in str(exc) or not env("GEMINI_API_KEY").strip():
+            raise
+        log("Groq rate-limited; using Gemini chat fallback.")
+        body = {"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                "temperature": s["temperature"], "max_tokens": 2048, "stream": False,
+                "messages": messages}
+        with gemini_request(body, 90) as fallback:
+            payload = json.loads(fallback.read())
+        answer = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+        if isinstance(answer, list):
+            answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
+        answer = str(answer or "")
+        for piece in re.findall(r"\\S+\\s*", answer):
+            on_text(piece)
+        return {"content": answer}
     content = []
     with resp:
         for raw in resp:
