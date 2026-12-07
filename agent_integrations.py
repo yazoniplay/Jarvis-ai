@@ -144,6 +144,127 @@ def browser_action(action, args):
     return result.get("value")
 
 
+def discover_windows_apps():
+    """Discover installed Windows desktop and packaged apps without a static allowlist."""
+    _windows_only()
+    found = {}
+
+    def add(name, kind, target):
+        clean = re.sub(r"\s+", " ", str(name or "")).strip()
+        if clean and target:
+            key = clean.casefold()
+            found.setdefault(key, {"name": clean, "kind": kind, "target": str(target)})
+
+    # Start Menu shortcuts (per-user and all-users), including Microsoft Teams.
+    import glob
+    import os
+    roots = [
+        os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs"),
+        os.path.join(os.environ.get("PROGRAMDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs"),
+    ]
+    for root in roots:
+        if not root or not os.path.isdir(root):
+            continue
+        for current, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d.lower() not in {"uninstall", "startup"}]
+            for filename in files:
+                if filename.lower().endswith((".lnk", ".url")):
+                    path = os.path.join(current, filename)
+                    add(os.path.splitext(filename)[0].replace("_", " "), "shortcut", path)
+
+    # Packaged apps registered in the Windows Start menu (UWP/MSIX).
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        raw = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress"],
+            text=True, timeout=12, creationflags=flags, stderr=subprocess.DEVNULL)
+        entries = json.loads(raw) if raw.strip() else []
+        if isinstance(entries, dict):
+            entries = [entries]
+        for item in entries:
+            add(item.get("Name"), "packaged", item.get("AppID"))
+    except Exception:
+        pass
+
+    # Executables registered through Windows App Paths.
+    try:
+        import winreg
+        roots = [
+            (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\App Paths"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\App Paths"),
+        ]
+        for hive, key_path in roots:
+            try:
+                with winreg.OpenKey(hive, key_path) as root_key:
+                    index = 0
+                    while True:
+                        try:
+                            subkey = winreg.EnumKey(root_key, index); index += 1
+                        except OSError:
+                            break
+                        try:
+                            with winreg.OpenKey(root_key, subkey) as app_key:
+                                target, _ = winreg.QueryValueEx(app_key, None)
+                            add(os.path.splitext(subkey)[0], "executable", target)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    except ImportError:
+        pass
+
+    return sorted(found.values(), key=lambda item: item["name"].casefold())
+
+
+def launch_windows_app(name):
+    """Resolve and launch an installed app by name; no app allowlist is used."""
+    _windows_only()
+    requested = re.sub(r"\s+", " ", str(name or "")).strip()
+    if not requested or len(requested) > 180:
+        raise ValueError("Provide an application name (up to 180 characters).")
+
+    apps = discover_windows_apps()
+    normalized = requested.casefold()
+    compact = re.sub(r"[^a-z0-9]", "", normalized)
+    ranked = []
+    for app in apps:
+        label = app["name"].casefold()
+        label_compact = re.sub(r"[^a-z0-9]", "", label)
+        score = 0
+        if label == normalized or label_compact == compact:
+            score = 100
+        elif label.startswith(normalized) or label_compact.startswith(compact):
+            score = 80
+        elif normalized in label or (compact and compact in label_compact):
+            score = 60
+        if score:
+            ranked.append((score, app))
+    if ranked:
+        ranked.sort(key=lambda pair: (-pair[0], pair[1]["name"].casefold()))
+        app = ranked[0][1]
+        if app["kind"] == "packaged":
+            os.startfile("shell:AppsFolder\\" + app["target"])
+        else:
+            os.startfile(app["target"])
+        return {"ok": True, "app_name": app["name"], "launch_method": app["kind"],
+                "note": "Launch request sent. Inspect visible windows to verify the app opened."}
+
+    # Last-resort Windows Start search handles aliases and apps not exposed by discovery.
+    try:
+        import pyautogui
+        pyautogui.press("win")
+        time.sleep(0.45)
+        pyautogui.write(requested, interval=0.035)
+        time.sleep(0.8)
+        pyautogui.press("enter")
+        time.sleep(1.5)
+        return {"request_sent": True, "app_name": requested, "launch_method": "windows_start_search",
+                "note": "Windows Start search was used because discovery returned no exact app match. Inspect visible windows to verify."}
+    except Exception as exc:
+        raise RuntimeError("Could not resolve or launch " + requested + ": " + str(exc))
+
+
 def desktop_action(action, args):
     _windows_only()
     try:
@@ -153,19 +274,11 @@ def desktop_action(action, args):
 
     if action == "launch_app":
         name = str(args.get("name", "")).strip()
-        if not name or len(name) > 180:
-            raise ValueError("Provide an application name.")
-        if os.path.exists(os.path.expandvars(os.path.expanduser(name))):
-            os.startfile(os.path.expandvars(os.path.expanduser(name)))
-        else:
-            pyautogui.press("win")
-            time.sleep(0.5)
-            pyautogui.write(name, interval=0.035)
-            time.sleep(0.5)
-            pyautogui.press("enter")
-        time.sleep(1.5)
-        return {"request_sent": True, "app_name": name,
-                "note": "Inspect visible windows to verify that the application opened."}
+        expanded = os.path.expandvars(os.path.expanduser(name))
+        if os.path.exists(expanded):
+            os.startfile(expanded)
+            return {"ok": True, "app_name": name, "launch_method": "explicit_path"}
+        return launch_windows_app(name)
     if action == "click":
         x, y = int(args["x"]), int(args["y"])
         if not (0 <= x <= pyautogui.size().width and 0 <= y <= pyautogui.size().height):
