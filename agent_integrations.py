@@ -166,6 +166,25 @@ def desktop_action(action, args):
             raise ValueError("Click coordinates are outside the current screen.")
         pyautogui.click(x, y)
         return {"ok": True, "x": x, "y": y}
+    if action == "click_control":
+        from pywinauto import Desktop
+        window_name = str(args.get("window", "")).strip().lower()
+        control_name = str(args.get("control_text", "")).strip().lower()
+        if not control_name:
+            raise ValueError("Provide control_text.")
+        for win in Desktop(backend="uia").windows():
+            title = win.window_text()
+            if window_name and window_name not in title.lower():
+                continue
+            for control in win.descendants():
+                try:
+                    label = (control.window_text() or "").strip()
+                    if label and control_name in label.lower() and control.is_visible() and control.is_enabled():
+                        control.click_input()
+                        return {"ok": True, "window": title, "control": label}
+                except Exception:
+                    continue
+        raise RuntimeError("Could not find a visible enabled control matching: " + control_name)
     if action == "type":
         value = str(args.get("text", ""))[:5000]
         try:
@@ -212,7 +231,10 @@ def desktop_action(action, args):
                     for c in win.descendants()[:100]:
                         label = (c.window_text() or "").strip()
                         if label:
-                            controls.append({"type": c.element_info.control_type, "text": label[:180]})
+                            rect = c.rectangle()
+                        controls.append({"type": c.element_info.control_type, "text": label[:180],
+                                         "rect": {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom},
+                                         "center": {"x": (rect.left + rect.right) // 2, "y": (rect.top + rect.bottom) // 2}})
                 except Exception:
                     pass
                 windows.append({"title": title[:180], "controls": controls[:60]})
@@ -234,9 +256,9 @@ def computer_task(steps):
         action = str(step.get("action", "")).lower()
         args = {k: v for k, v in step.items() if k != "action"}
         try:
-            if action in {"launch_app", "desktop_click", "desktop_type", "desktop_hotkey",
+            if action in {"launch_app", "desktop_click", "desktop_click_control", "desktop_type", "desktop_hotkey",
                           "desktop_press", "desktop_scroll", "desktop_inspect"}:
-                mapped = {"desktop_click": "click", "desktop_type": "type", "desktop_hotkey": "hotkey",
+                mapped = {"desktop_click": "click", "desktop_click_control": "click_control", "desktop_type": "type", "desktop_hotkey": "hotkey",
                           "desktop_press": "press", "desktop_scroll": "scroll",
                           "desktop_inspect": "inspect"}.get(action, action)
                 value = desktop_action(mapped, args)
