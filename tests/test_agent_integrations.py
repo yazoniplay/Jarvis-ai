@@ -31,6 +31,19 @@ class AgentToolTests(unittest.TestCase):
         self.assertTrue(callable(server.gemini_task_turn))
         self.assertTrue(callable(server.gemini_visual_inspect))
 
+    def test_gemini_request_uses_compat_endpoint_and_bearer_key(self):
+        values = {"GEMINI_API_KEY": "gemini-secret-test",
+                  "GEMINI_BASE": "https://generativelanguage.googleapis.com/v1beta/openai"}
+        with patch.dict(os.environ, values, clear=False), patch.object(
+            server.urllib.request, "urlopen", return_value=io.BytesIO(b'{"choices": []}')
+        ) as send:
+            with server.gemini_request({"messages": []}, timeout=1) as response:
+                self.assertIn(b"choices", response.read())
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, values["GEMINI_BASE"] + "/chat/completions")
+        self.assertEqual(request.get_header("Authorization"), "Bearer gemini-secret-test")
+        self.assertEqual(json.loads(request.data)["model"], "gemini-3.5-flash-lite")
+
     def test_groq_key_slots_are_loaded_in_order_and_deduplicated(self):
         names = ["GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4", "GROQ_API_KEY_5"]
         values = dict(zip(names, ["primary", "fallback-a", "fallback-b", "fallback-a", ""]))
