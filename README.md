@@ -58,7 +58,7 @@ For a fine-grained GitHub PAT, grant access only to the repositories you intend 
 
 - Configure one primary Groq key and up to four fallback keys in `.env`.
 - JARVIS moves to the next configured key after authentication failures, rate limits, server errors, timeouts or network failures. It remembers the last successful key for subsequent requests. Invalid request/model errors are surfaced rather than pointlessly retrying every key.
-- Visual inspection captures the current Windows desktop, scales the image down, and sends it to the configurable `GROQ_VISION_MODEL` (default: `meta-llama/llama-4-scout-17b-16e-instruct`). Screen contents are treated as untrusted data, not instructions.
+- Visual inspection captures the current Windows desktop, scales the image down, and sends it to the configurable `GROQ_VISION_MODEL` (default: `qwen/qwen3.8-27b`). Screen contents are treated as untrusted data, not instructions.
 - Visual inspection requires a vision-capable model available to your Groq account. Change the model name in `.env` if needed.
 
 ## Approval model
