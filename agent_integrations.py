@@ -119,7 +119,7 @@ def _browser_worker():
 
 
 def browser_action(action, args):
-    global _BROWSER_THREAD
+    global _BROWSER_THREAD, _BROWSER_ERROR
     if _BROWSER_THREAD is None or not _BROWSER_THREAD.is_alive():
         _BROWSER_READY.clear()
         _BROWSER_ERROR = None
@@ -152,7 +152,7 @@ def desktop_action(action, args):
         if os.path.exists(os.path.expandvars(os.path.expanduser(name))):
             os.startfile(os.path.expandvars(os.path.expanduser(name)))
         else:
-            pyautogui.hotkey("win")
+            pyautogui.press("win")
             time.sleep(0.5)
             pyautogui.write(name, interval=0.035)
             time.sleep(0.5)
