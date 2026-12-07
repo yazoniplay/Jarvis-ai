@@ -7,10 +7,8 @@ read only from the local process environment / .env loaded by server.py.
 import base64
 import json
 import os
-import queue
 import re
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -18,12 +16,6 @@ import urllib.request
 import webbrowser
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-def _data_dir():
-    return os.environ.get("JARVIS_DATA", os.path.join(ROOT, "data"))
-_BROWSER_QUEUE = queue.Queue()
-_BROWSER_THREAD = None
-_BROWSER_READY = threading.Event()
-_BROWSER_ERROR = None
 
 
 def _windows_only():
@@ -100,6 +92,9 @@ def browser_action(action, args):
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("Only http:// and https:// URLs can be opened.")
         opened = webbrowser.open(url, new=2, autoraise=True)
+        if not opened:
+            os.startfile(url)
+            opened = True
         time.sleep(1.5)
         return {"ok": bool(opened), "browser": "Windows default browser", "url": url,
                 "note": "Opened in the user's existing browser profile."}
