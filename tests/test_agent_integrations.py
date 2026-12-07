@@ -50,6 +50,48 @@ class AgentToolTests(unittest.TestCase):
         finally:
             server._GROQ_KEY_INDEX = original_index
 
+    def test_open_app_uses_dynamic_discovery_not_apps_json(self):
+        with patch.object(server, "launch_windows_app", return_value={"ok": True, "app_name": "Microsoft Teams"}) as launch:
+            result = server.t_app({"name": "Teams"}, {})
+        launch.assert_called_once_with("Teams")
+        self.assertTrue(result["ok"])
+
+    def test_windows_app_discovery_matches_packaged_apps_and_launches_them(self):
+        apps = [{"name": "Microsoft Teams", "kind": "packaged", "target": "MSTeams_123!App"}]
+        with patch.object(agent_integrations, "_windows_only"), patch.object(
+            agent_integrations, "discover_windows_apps", return_value=apps
+        ), patch.object(agent_integrations.os, "startfile", create=True) as startfile:
+            result = agent_integrations.launch_windows_app("teams")
+        startfile.assert_called_once_with("shell:AppsFolder\\MSTeams_123!App")
+        self.assertEqual(result["app_name"], "Microsoft Teams")
+        self.assertEqual(result["launch_method"], "packaged")
+
+    def test_groq_429_cooldown_prevents_repeated_requests(self):
+        names = ["GROQ_API_KEY", "GROQ_API_KEY_2"]
+        values = dict(zip(names, ["limited-key-a", "limited-key-b"]))
+        original_index = server._GROQ_KEY_INDEX
+        with server._GROQ_KEY_LOCK:
+            old_cooldowns = dict(server._GROQ_KEY_COOLDOWNS)
+            server._GROQ_KEY_COOLDOWNS.clear()
+        calls = []
+        def rate_limited(request, timeout=60):
+            calls.append(request.headers.get("Authorization"))
+            raise server.urllib.error.HTTPError("https://api.groq.com", 429, "rate limited", None, None)
+        try:
+            server._GROQ_KEY_INDEX = 0
+            with patch.dict(os.environ, values, clear=False), patch.object(server.urllib.request, "urlopen", side_effect=rate_limited):
+                with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
+                    server.groq_request({"model": "test"}, timeout=1)
+                self.assertEqual(len(calls), 2)
+                with self.assertRaisesRegex(RuntimeError, "cooling down"):
+                    server.groq_request({"model": "test"}, timeout=1)
+                self.assertEqual(len(calls), 2)
+        finally:
+            server._GROQ_KEY_INDEX = original_index
+            with server._GROQ_KEY_LOCK:
+                server._GROQ_KEY_COOLDOWNS.clear()
+                server._GROQ_KEY_COOLDOWNS.update(old_cooldowns)
+
     def test_github_requires_owner_repo(self):
         with self.assertRaises(ValueError):
             agent_integrations.github_action("get_repo", "not-a-repository")
