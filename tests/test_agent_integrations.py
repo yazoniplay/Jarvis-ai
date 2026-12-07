@@ -16,12 +16,19 @@ class AgentToolTests(unittest.TestCase):
     def test_agent_tools_are_registered(self):
         for name in ("computer_task", "tavily_search", "github_read", "github_write"):
             self.assertIn(name, server.TOOLS)
+        self.assertIn("desktop_visual_inspect", server.TOOLS["computer_task"]["parameters"]["properties"]["steps"]["items"]["properties"]["action"]["enum"])
 
     def test_mutating_tools_require_approval(self):
         self.assertTrue(server.TOOLS["computer_task"]["confirm"])
         self.assertTrue(server.TOOLS["github_write"]["confirm"])
         self.assertFalse(server.TOOLS["github_read"]["confirm"])
         self.assertFalse(server.TOOLS["tavily_search"]["confirm"])
+
+    def test_groq_key_slots_are_loaded_in_order_and_deduplicated(self):
+        names = ["GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4", "GROQ_API_KEY_5"]
+        values = dict(zip(names, ["primary", "fallback-a", "fallback-b", "fallback-a", ""]))
+        with patch.dict(os.environ, values, clear=False):
+            self.assertEqual(server._groq_keys(), ["primary", "fallback-a", "fallback-b"])
 
     def test_github_requires_owner_repo(self):
         with self.assertRaises(ValueError):
