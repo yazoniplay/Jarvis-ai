@@ -364,6 +364,7 @@ def desktop_action(action, args):
 
 
 def computer_task(steps, visual_inspector=None):
+    """Run approved desktop/browser steps; visual_inspector is the server's Gemini vision adapter."""
     _windows_only()
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise ValueError("A task must contain between 1 and 20 steps.")
