@@ -2,6 +2,7 @@
 import io, json, os, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 tmp = tempfile.mkdtemp()
 os.environ.update(JARVIS_DATA=tmp, JARVIS_PC_AUDIO="0", GROQ_API_KEY="gsk_test", GEMINI_API_KEY="gemini_test", FISH_AUDIO_API_KEY="fk", FISH_AUDIO_VOICE_MODEL_ID="vm")
