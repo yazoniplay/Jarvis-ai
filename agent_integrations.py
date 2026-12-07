@@ -18,7 +18,8 @@ import urllib.request
 import webbrowser
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-DATA = os.environ.get("JARVIS_DATA", os.path.join(ROOT, "data"))
+def _data_dir():
+    return os.environ.get("JARVIS_DATA", os.path.join(ROOT, "data"))
 _BROWSER_QUEUE = queue.Queue()
 _BROWSER_THREAD = None
 _BROWSER_READY = threading.Event()
@@ -35,7 +36,7 @@ def _browser_worker():
     try:
         from playwright.sync_api import sync_playwright
         pw = sync_playwright().start()
-        profile = os.path.join(DATA, "browser-profile")
+        profile = os.path.join(_data_dir(), "browser-profile")
         os.makedirs(profile, exist_ok=True)
         try:
             context = pw.chromium.launch_persistent_context(
