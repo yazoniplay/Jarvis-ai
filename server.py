@@ -166,6 +166,15 @@ def t_app(a, ctx):
 def t_apps(a, ctx):
     return apps()
 
+def relevant_mem(q):
+    m = jload("memory.json", [])
+    if len(m) <= 60:
+        return m
+    w = [x for x in re.split(r"\W+", (q or "").lower()) if len(x) > 3]
+    recent = {x["id"] for x in m[-25:]}
+    return [x for x in m if x["id"] in recent or any(k in x["text"].lower() for k in w)][-80:]
+
+
 def system_prompt(q):
     mem = "\n".join(f"- [{m['id'][:8]}] ({m.get('cat', 'fact')}) {m['text']}" for m in relevant_mem(q)) or "(none yet)"
     return f"""{get_settings()['personality']}
@@ -459,6 +468,13 @@ def groq_visual_inspect():
     description = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
     return {"ok": bool(description), "model": model, "screen_size": list(pyautogui.size()),
             "description": description or "The vision model returned no description."}
+
+
+def ctx_msgs():
+    m = clean(HIST[-30:])
+    while m and m[0].get("role") != "user":
+        m.pop(0)
+    return m
 
 
 def groq_stream(q, on_text):
