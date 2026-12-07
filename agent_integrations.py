@@ -228,33 +228,38 @@ def computer_task(steps):
     results = []
     for index, step in enumerate(steps, 1):
         if not isinstance(step, dict):
-            raise ValueError("Each step must be an object.")
+            return {"ok": False, "steps_completed": len(results), "failed_step": index,
+                    "error": "Each step must be an object.", "results": results}
         action = str(step.get("action", "")).lower()
         args = {k: v for k, v in step.items() if k != "action"}
-        if action in {"launch_app", "desktop_click", "desktop_type", "desktop_hotkey",
-                      "desktop_press", "desktop_scroll", "desktop_inspect"}:
-            mapped = {"desktop_click": "click", "desktop_type": "type", "desktop_hotkey": "hotkey",
-                      "desktop_press": "press", "desktop_scroll": "scroll",
-                      "desktop_inspect": "inspect"}.get(action, action)
-            value = desktop_action(mapped, args)
-        elif action in {"browser_open", "browser_snapshot", "browser_click_text",
-                        "browser_click_role", "browser_fill", "browser_press",
-                        "browser_upload", "browser_scroll", "browser_back", "browser_wait"}:
-            mapped = {"browser_open": "open", "browser_snapshot": "snapshot",
-                      "browser_click_text": "click_text", "browser_click_role": "click_role",
-                      "browser_fill": "fill", "browser_press": "press", "browser_upload": "upload",
-                      "browser_scroll": "scroll", "browser_back": "back", "browser_wait": "wait"}[action]
-            value = browser_action(mapped, args)
-        elif action == "open_url":
-            url = str(args.get("url", ""))
-            p = urllib.parse.urlparse(url)
-            if p.scheme not in ("http", "https") or not p.netloc:
-                raise ValueError("Only http(s) URLs can be opened.")
-            webbrowser.open(url)
-            value = {"ok": True, "url": url}
-        else:
-            raise ValueError("Unsupported task action: " + action)
-        results.append({"step": index, "action": action, "result": value})
+        try:
+            if action in {"launch_app", "desktop_click", "desktop_type", "desktop_hotkey",
+                          "desktop_press", "desktop_scroll", "desktop_inspect"}:
+                mapped = {"desktop_click": "click", "desktop_type": "type", "desktop_hotkey": "hotkey",
+                          "desktop_press": "press", "desktop_scroll": "scroll",
+                          "desktop_inspect": "inspect"}.get(action, action)
+                value = desktop_action(mapped, args)
+            elif action in {"browser_open", "browser_snapshot", "browser_click_text",
+                            "browser_click_role", "browser_fill", "browser_press",
+                            "browser_upload", "browser_scroll", "browser_back", "browser_wait"}:
+                mapped = {"browser_open": "open", "browser_snapshot": "snapshot",
+                          "browser_click_text": "click_text", "browser_click_role": "click_role",
+                          "browser_fill": "fill", "browser_press": "press", "browser_upload": "upload",
+                          "browser_scroll": "scroll", "browser_back": "back", "browser_wait": "wait"}[action]
+                value = browser_action(mapped, args)
+            elif action == "open_url":
+                url = str(args.get("url", ""))
+                p = urllib.parse.urlparse(url)
+                if p.scheme not in ("http", "https") or not p.netloc:
+                    raise ValueError("Only http(s) URLs can be opened.")
+                webbrowser.open(url)
+                value = {"ok": True, "url": url}
+            else:
+                raise ValueError("Unsupported task action: " + action)
+            results.append({"step": index, "action": action, "result": value})
+        except Exception as exc:
+            return {"ok": False, "steps_completed": len(results), "failed_step": index,
+                    "failed_action": action, "error": str(exc), "results": results}
     return {"ok": True, "steps_completed": len(results), "results": results}
 
 
