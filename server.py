@@ -496,7 +496,7 @@ def gemini_task_turn(q, emit, ctx):
     """Let Gemini plan and execute tool calls; Groq remains the user-facing chat model."""
     if not env("GEMINI_API_KEY").strip():
         raise RuntimeError("GEMINI_API_KEY is not configured.")
-    messages = [{"role": "system", "content": system_prompt(q) + "\\n\\n"
+    messages = [{"role": "system", "content": system_prompt(q) + "\n\n"
                  "You are the JARVIS task-execution agent. Use the supplied functions for requested actions. "
                  "Do not claim an action happened unless its function result confirms it. Ask for approval through "
                  "the computer_task or github_write confirmation mechanism before consequential actions. "
@@ -553,7 +553,7 @@ def groq_stream(q, on_text, task_context=""):
     s = get_settings()
     system = system_prompt(q)
     if task_context:
-        system += "\\n\\nGEMINI TASK EXECUTION RESULTS (verified tool outputs; use these to answer the user accurately):\\n" + task_context[:16000]
+        system += "\n\nGEMINI TASK EXECUTION RESULTS (verified tool outputs; use these to answer the user accurately):\n" + task_context[:16000]
     resp = groq_request({"model": s["model"], "temperature": s["temperature"], "stream": True,
                          "messages": [{"role": "system", "content": system}] + ctx_msgs()})
     content, calls = [], {}
