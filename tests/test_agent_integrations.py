@@ -45,30 +45,21 @@ class AgentToolTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer gemini-secret-test")
         self.assertEqual(json.loads(request.data)["model"], "gemini-3.5-flash-lite")
 
-    def test_groq_key_slots_are_loaded_in_order_and_deduplicated(self):
-        names = ["GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4", "GROQ_API_KEY_5"]
-        values = dict(zip(names, ["primary", "fallback-a", "fallback-b", "fallback-a", ""]))
-        with patch.dict(os.environ, values, clear=False):
-            self.assertEqual(server._groq_keys(), ["primary", "fallback-a", "fallback-b"])
+    def test_groq_runtime_has_been_removed(self):
+        self.assertFalse(hasattr(server, "groq_request"))
+        self.assertFalse(hasattr(server, "_groq_keys"))
+        self.assertFalse(hasattr(server, "_GROQ_KEY_COOLDOWNS"))
 
-    def test_groq_request_fails_over_to_next_key_on_rate_limit(self):
-        names = ["GROQ_API_KEY", "GROQ_API_KEY_2"]
-        values = dict(zip(names, ["primary-test-key", "fallback-test-key"]))
-        original_index = server._GROQ_KEY_INDEX
-        seen = []
-        def fake_urlopen(request, timeout=60):
-            seen.append(request.headers.get("Authorization"))
-            if len(seen) == 1:
-                raise server.urllib.error.HTTPError("https://api.groq.com", 429, "rate limited", None, None)
-            return io.BytesIO(b"success")
-        try:
-            server._GROQ_KEY_INDEX = 0
-            with patch.dict(os.environ, values, clear=False), patch.object(server.urllib.request, "urlopen", side_effect=fake_urlopen):
-                with server.groq_request({"model": "test"}, timeout=1) as response:
-                    self.assertEqual(response.read(), b"success")
-            self.assertEqual(seen, ["Bearer primary-test-key", "Bearer fallback-test-key"])
-        finally:
-            server._GROQ_KEY_INDEX = original_index
+    def test_browser_opens_in_the_users_default_browser(self):
+        with patch.object(agent_integrations, "_windows_only"), patch.object(
+            agent_integrations.webbrowser, "open", return_value=True
+        ) as open_browser:
+            result = agent_integrations.browser_action("open", {"url": "https://www.youtube.com/results?search_query=Minecraft"})
+        open_browser.assert_called_once_with(
+            "https://www.youtube.com/results?search_query=Minecraft", new=2, autoraise=True
+        )
+        self.assertEqual(result["browser"], "Windows default browser")
+        self.assertTrue(result["ok"])
 
     def test_open_app_uses_dynamic_discovery_not_apps_json(self):
         with patch.object(server, "launch_windows_app", return_value={"ok": True, "app_name": "Microsoft Teams"}) as launch:
