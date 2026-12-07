@@ -1,10 +1,13 @@
 """Offline tests for the new agent tool registration and input validation."""
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("JARVIS_DATA", tempfile.mkdtemp())
+os.environ.setdefault("JARVIS_PC_AUDIO", "0")
 import server
 import agent_integrations
 
