@@ -462,10 +462,14 @@ def gemini_task_turn(q, emit, ctx):
     if not env("GEMINI_API_KEY").strip():
         raise RuntimeError("GEMINI_API_KEY is not configured.")
     messages = [{"role": "system", "content": system_prompt(q) + "\n\n"
-                 "You are the JARVIS task-execution agent. Use the supplied functions for requested actions. "
+                 "You are the JARVIS task-execution agent. Use the supplied functions only when the user explicitly requests an action that requires them. "
+                 "Greetings, small talk, ordinary questions, thanks, acknowledgements and casual conversation must not trigger tools. "
+                 "Words such as stop, cancel, don't, do not, no, or I changed my mind mean do not start the action; cancel any not-yet-started plan. "
                  "Do not claim an action happened unless its function result confirms it. Ask for approval through "
                  "the computer_task or github_write confirmation mechanism before consequential actions. "
-                 "If no function is needed, return a short internal routing note; the normal chat model will answer."}] + ctx_msgs()
+                 "Browser actions must use the user's existing Windows default browser and its normal profile, not a separate automation browser. "
+                 "Inspect the page with browser_snapshot before interacting. If a cookie consent dialog appears, choose Reject optional or necessary-only; do not accept optional tracking by default. "
+                 "If no function is needed, return a short internal routing note; the normal Groq chat model will answer."}] + ctx_msgs()
     outcomes = []
     used_tools = False
     for turn in range(6):
