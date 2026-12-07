@@ -1,4 +1,5 @@
 """Offline tests for the new agent tool registration and input validation."""
+import io
 import os
 import sys
 import tempfile
@@ -29,6 +30,25 @@ class AgentToolTests(unittest.TestCase):
         values = dict(zip(names, ["primary", "fallback-a", "fallback-b", "fallback-a", ""]))
         with patch.dict(os.environ, values, clear=False):
             self.assertEqual(server._groq_keys(), ["primary", "fallback-a", "fallback-b"])
+
+    def test_groq_request_fails_over_to_next_key_on_rate_limit(self):
+        names = ["GROQ_API_KEY", "GROQ_API_KEY_2"]
+        values = dict(zip(names, ["primary-test-key", "fallback-test-key"]))
+        original_index = server._GROQ_KEY_INDEX
+        seen = []
+        def fake_urlopen(request, timeout=60):
+            seen.append(request.headers.get("Authorization"))
+            if len(seen) == 1:
+                raise server.urllib.error.HTTPError("https://api.groq.com", 429, "rate limited", None, None)
+            return io.BytesIO(b"success")
+        try:
+            server._GROQ_KEY_INDEX = 0
+            with patch.dict(os.environ, values, clear=False), patch.object(server.urllib.request, "urlopen", side_effect=fake_urlopen):
+                with server.groq_request({"model": "test"}, timeout=1) as response:
+                    self.assertEqual(response.read(), b"success")
+            self.assertEqual(seen, ["Bearer primary-test-key", "Bearer fallback-test-key"])
+        finally:
+            server._GROQ_KEY_INDEX = original_index
 
     def test_github_requires_owner_repo(self):
         with self.assertRaises(ValueError):
