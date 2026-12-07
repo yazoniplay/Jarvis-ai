@@ -1,8 +1,8 @@
-"""Windows desktop, browser, Tavily and GitHub integrations for J.A.R.V.I.S.
+"""Windows desktop, default-browser, Tavily and GitHub integrations for J.A.R.V.I.S.
 
-All browser work is serialized on a dedicated Playwright thread because the
-Playwright synchronous API is thread-affine. Credentials are read only from
-the local process environment / .env loaded by server.py.
+Browser navigation and interaction use the user's existing Windows default
+browser session, preserving its profile, cookies and sign-ins. Credentials are
+read only from the local process environment / .env loaded by server.py.
 """
 import base64
 import json
@@ -31,117 +31,151 @@ def _windows_only():
         raise RuntimeError("Desktop automation is available on Windows only.")
 
 
-def _browser_worker():
-    global _BROWSER_ERROR
+def _browser_window():
+    """Return the visible default-browser window, preferring the foreground window."""
+    _windows_only()
     try:
-        from playwright.sync_api import sync_playwright
-        pw = sync_playwright().start()
-        profile = os.path.join(_data_dir(), "browser-profile")
-        os.makedirs(profile, exist_ok=True)
+        import ctypes
+        from pywinauto import Desktop
+    except ImportError as exc:
+        raise RuntimeError("Install desktop dependencies with: python -m pip install -r requirements.txt") from exc
+    browser_markers = ("chrome", "edge", "firefox", "brave", "opera", "vivaldi")
+    foreground = ctypes.windll.user32.GetForegroundWindow()
+    candidates = []
+    for win in Desktop(backend="uia").windows():
         try:
-            context = pw.chromium.launch_persistent_context(
-                profile, channel=os.environ.get("JARVIS_BROWSER_CHANNEL", "chrome"),
-                headless=False, args=["--start-maximized"], no_viewport=True)
+            title = (win.window_text() or "").strip()
+            if not title or not win.is_visible() or not any(x in title.lower() for x in browser_markers):
+                continue
+            candidates.append((win.handle == foreground, win, title))
         except Exception:
-            context = pw.chromium.launch_persistent_context(
-                profile, headless=False, args=["--start-maximized"], no_viewport=True)
-        _BROWSER_READY.set()
-    except Exception as exc:
-        _BROWSER_ERROR = str(exc)
-        _BROWSER_READY.set()
-        return
+            continue
+    if not candidates:
+        raise RuntimeError("No visible browser window found. Open your normal browser first.")
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1], candidates[0][2]
 
-    while True:
-        item = _BROWSER_QUEUE.get()
-        if item is None:
-            break
-        action, args, done, result = item
-        try:
-            pages = context.pages
-            page = pages[-1] if pages else context.new_page()
-            if action == "open":
-                url = str(args["url"]).strip()
-                parsed = urllib.parse.urlparse(url)
-                if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    raise ValueError("Only http:// and https:// URLs can be opened.")
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                result["value"] = {"ok": True, "url": page.url, "title": page.title()}
-            elif action == "snapshot":
-                controls = page.locator("a,button,input,textarea,select,[role='button']").evaluate_all(
-                    "(els) => els.slice(0, 100).map(e => ({tag:e.tagName.toLowerCase(), role:e.getAttribute('role') || '', "
-                    "text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,160), "
-                    "placeholder:e.getAttribute('placeholder') || '', href:e.href || ''}))")
-                result["value"] = {"url": page.url, "title": page.title(),
-                                   "text": page.locator("body").inner_text(timeout=12000)[:14000],
-                                   "interactive_elements": controls}
-            elif action == "click_text":
-                page.get_by_text(str(args["text"]), exact=False).first.click(timeout=15000)
-                result["value"] = {"ok": True, "url": page.url}
-            elif action == "click_role":
-                page.get_by_role(str(args.get("role", "button")),
-                                 name=str(args["name"]), exact=False).first.click(timeout=15000)
-                result["value"] = {"ok": True, "url": page.url}
-            elif action == "fill":
-                value = str(args.get("value", ""))
-                if args.get("label"):
-                    locator = page.get_by_label(str(args["label"]), exact=False).first
-                elif args.get("placeholder"):
-                    locator = page.get_by_placeholder(str(args["placeholder"]), exact=False).first
-                else:
-                    raise ValueError("Provide a field label or placeholder.")
-                locator.fill(value, timeout=15000)
-                result["value"] = {"ok": True}
-            elif action == "press":
-                page.keyboard.press(str(args["key"]))
-                result["value"] = {"ok": True}
-            elif action == "upload":
-                path = os.path.abspath(os.path.expanduser(str(args["path"])))
-                if not os.path.isfile(path):
-                    raise FileNotFoundError("The supplied upload file does not exist: " + path)
-                locator = page.locator('input[type="file"]').first
-                locator.set_input_files(path, timeout=15000)
-                result["value"] = {"ok": True, "file": os.path.basename(path)}
-            elif action == "scroll":
-                page.mouse.wheel(0, int(args.get("amount", 600)))
-                result["value"] = {"ok": True}
-            elif action == "back":
-                page.go_back(wait_until="domcontentloaded", timeout=30000)
-                result["value"] = {"ok": True, "url": page.url}
-            elif action == "wait":
-                page.wait_for_timeout(max(100, min(10000, int(args.get("milliseconds", 1000)))))
-                result["value"] = {"ok": True}
-            else:
-                raise ValueError("Unsupported browser action: " + action)
-        except Exception as exc:
-            result["error"] = str(exc)
-        finally:
-            done.set()
 
+def _browser_controls(window):
+    found = []
     try:
-        context.close()
-        pw.stop()
+        controls = window.descendants()
     except Exception:
-        pass
+        controls = []
+    for control in controls[:500]:
+        try:
+            if not control.is_visible():
+                continue
+            name = (control.window_text() or getattr(control.element_info, "name", "") or "").strip()
+            kind = str(getattr(control.element_info, "control_type", "") or "")
+            if name or kind in ("Edit", "Button", "Hyperlink"):
+                found.append({"control": control, "type": kind, "text": name[:240]})
+        except Exception:
+            continue
+    return found
+
+
+def _browser_find_control(controls, text, role=None):
+    needle = str(text or "").strip().casefold()
+    role_name = str(role or "").strip().casefold()
+    for item in controls:
+        if role_name and item["type"].casefold() != role_name:
+            continue
+        if needle and needle not in item["text"].casefold():
+            continue
+        try:
+            if item["control"].is_enabled():
+                return item["control"]
+        except Exception:
+            continue
+    return None
 
 
 def browser_action(action, args):
-    global _BROWSER_THREAD, _BROWSER_ERROR
-    if _BROWSER_THREAD is None or not _BROWSER_THREAD.is_alive():
-        _BROWSER_READY.clear()
-        _BROWSER_ERROR = None
-        _BROWSER_THREAD = threading.Thread(target=_browser_worker, daemon=True, name="JarvisBrowser")
-        _BROWSER_THREAD.start()
-    if not _BROWSER_READY.wait(45):
-        raise RuntimeError("Browser automation did not initialize in time.")
-    if _BROWSER_ERROR:
-        raise RuntimeError("Playwright could not start. Install it with: python -m playwright install chromium. " + _BROWSER_ERROR[:300])
-    done, result = threading.Event(), {}
-    _BROWSER_QUEUE.put((action, args, done, result))
-    if not done.wait(60):
-        raise TimeoutError("Browser action timed out.")
-    if "error" in result:
-        raise RuntimeError(result["error"])
-    return result.get("value")
+    """Navigate and interact in the user's real default browser window."""
+    _windows_only()
+    if action == "open":
+        url = str(args["url"]).strip()
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Only http:// and https:// URLs can be opened.")
+        opened = webbrowser.open(url, new=2, autoraise=True)
+        time.sleep(1.5)
+        return {"ok": bool(opened), "browser": "Windows default browser", "url": url,
+                "note": "Opened in the user's existing browser profile."}
+
+    if action == "wait":
+        time.sleep(max(0.1, min(10.0, int(args.get("milliseconds", 1000)) / 1000)))
+        return {"ok": True}
+
+    if action == "back":
+        import pyautogui
+        pyautogui.hotkey("alt", "left")
+        return {"ok": True}
+
+    if action == "press":
+        return desktop_action("press", {"key": args.get("key", "enter")})
+
+    if action == "scroll":
+        return desktop_action("scroll", {"amount": args.get("amount", 600)})
+
+    window, title = _browser_window()
+    controls = _browser_controls(window)
+
+    if action == "snapshot":
+        visible = [{"role": item["type"], "text": item["text"]} for item in controls]
+        return {"browser_window": title, "text": "\\n".join(
+                    f'{item["role"]}: {item["text"]}' for item in visible if item["text"])[:14000],
+                "interactive_elements": visible[:160],
+                "note": "This is the user's normal browser session, not a separate automation profile."}
+
+    if action in ("click_text", "click_role"):
+        text = args.get("text") if action == "click_text" else args.get("name")
+        role = None if action == "click_text" else args.get("role", "Button")
+        control = _browser_find_control(controls, text, role)
+        if control is None:
+            raise RuntimeError("Could not find a visible browser control matching: " + str(text))
+        control.click_input()
+        return {"ok": True, "browser_window": title, "clicked": str(text)}
+
+    if action == "fill":
+        needle = str(args.get("label") or args.get("placeholder") or "").casefold()
+        value = str(args.get("value", ""))
+        edit = next((item["control"] for item in controls
+                     if item["type"].casefold() == "edit" and
+                     (not needle or needle in item["text"].casefold())), None)
+        if edit is None:
+            raise RuntimeError("Could not find a visible browser text field matching: " + needle)
+        try:
+            edit.set_edit_text(value)
+        except Exception:
+            edit.click_input()
+            import pyautogui
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.write(value, interval=0.01)
+        return {"ok": True, "browser_window": title}
+
+    if action == "upload":
+        path = os.path.abspath(os.path.expanduser(str(args["path"])))
+        if not os.path.isfile(path):
+            raise FileNotFoundError("The supplied upload file does not exist: " + path)
+        from pywinauto import Desktop
+        import pyautogui
+        pyautogui.sleep(0.4)
+        dialogs = Desktop(backend="uia").windows()
+        dialog = next((w for w in dialogs if w.is_visible() and
+                       any(x in (w.window_text() or "").casefold() for x in ("open", "choose file", "file upload"))), None)
+        if dialog is None:
+            raise RuntimeError("The browser file picker is not open. Click the page's upload control first.")
+        edits = [c for c in dialog.descendants() if
+                 getattr(c.element_info, "control_type", "") == "Edit" and c.is_visible()]
+        if not edits:
+            raise RuntimeError("Could not find the file-name field in the browser file picker.")
+        edits[-1].set_edit_text(path)
+        pyautogui.press("enter")
+        return {"ok": True, "file": os.path.basename(path)}
+
+    raise ValueError("Unsupported browser action: " + action)
 
 
 def discover_windows_apps():
