@@ -1,5 +1,6 @@
 """Offline tests for the new agent tool registration and input validation."""
 import io
+import json
 import os
 import sys
 import tempfile
