@@ -25,7 +25,18 @@ class Fake(BaseHTTPRequestHandler):
             SEEN["tts"].append((body["text"], body["reference_id"], self.headers.get("model")))
             self.send_response(200); self.send_header("Content-Length", "4"); self.end_headers(); self.wfile.write(b"RIFF"); return
         if "/openai/chat/completions" in self.path:
-            raise AssertionError("Unexpected provider request: " + self.path)
+            SEEN["gemini_bodies"].append(body)
+            r = GEMINI_SCRIPT.pop(0) if GEMINI_SCRIPT else {"content": "No tools needed."}
+            calls = [{"id": f"g{i}", "type": "function",
+                      "function": {"name": name, "arguments": json.dumps(args)}}
+                     for i, (name, args) in enumerate(r.get("tools", []))]
+            payload = {"choices": [{"message": {"role": "assistant", "content": r.get("content"),
+                                                  **({"tool_calls": calls} if calls else {})}}]}
+            raw = json.dumps(payload).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+            return
+        raise AssertionError("Unexpected provider request: " + self.path)
 
 
 def serve(handler):
@@ -149,7 +160,7 @@ class T(unittest.TestCase):
     def test_status_never_leaks_keys_and_lists_models(self):
         server._status_cache["t"] = 0
         st = call("GET", "/api/status")
-        self.assertFalse(st["gemini"]["configured"])
+        self.assertFalse(st["groq"]["configured"])
         self.assertTrue(st["gemini"]["configured"])
         self.assertEqual(st["gemini"]["model"], "gemini-3.5-flash-lite")
         self.assertNotIn("gemini_test", json.dumps(st))
