@@ -164,7 +164,8 @@ def desktop_action(action, args):
             time.sleep(0.5)
             pyautogui.press("enter")
         time.sleep(1.5)
-        return {"ok": True, "launched": name}
+        return {"request_sent": True, "app_name": name,
+                "note": "Inspect visible windows to verify that the application opened."}
     if action == "click":
         x, y = int(args["x"]), int(args["y"])
         if not (0 <= x <= pyautogui.size().width and 0 <= y <= pyautogui.size().height):
