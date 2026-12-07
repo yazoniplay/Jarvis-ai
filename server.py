@@ -295,11 +295,11 @@ def web_confirm(t, args, emit):
 # ---------------------------------------------------------------- desktop / browser / web / GitHub integrations
 _STEP = {"type": "object", "properties": {
     "action": {"type": "string", "enum": [
-        "launch_app", "desktop_inspect", "desktop_click", "desktop_type", "desktop_hotkey",
+        "launch_app", "desktop_inspect", "desktop_click", "desktop_click_control", "desktop_type", "desktop_hotkey",
         "desktop_press", "desktop_scroll", "browser_open", "browser_snapshot",
         "browser_click_text", "browser_click_role", "browser_fill", "browser_press",
         "browser_upload", "browser_scroll", "browser_back", "browser_wait", "open_url"]},
-    "name": S, "url": S, "text": S, "role": S, "label": S, "placeholder": S,
+    "name": S, "url": S, "text": S, "role": S, "label": S, "placeholder": S, "window": S, "control_text": S,
     "value": S, "path": S, "key": S, "keys": {"type": "array", "items": S},
     "x": {"type": "integer"}, "y": {"type": "integer"},
     "amount": {"type": "integer"}, "milliseconds": {"type": "integer"}
