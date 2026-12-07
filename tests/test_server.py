@@ -4,12 +4,13 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 tmp = tempfile.mkdtemp()
-os.environ.update(JARVIS_DATA=tmp, JARVIS_PC_AUDIO="0", GROQ_API_KEY="gsk_test", FISH_AUDIO_API_KEY="fk", FISH_AUDIO_VOICE_MODEL_ID="vm")
+os.environ.update(JARVIS_DATA=tmp, JARVIS_PC_AUDIO="0", GROQ_API_KEY="gsk_test", GEMINI_API_KEY="gemini_test", FISH_AUDIO_API_KEY="fk", FISH_AUDIO_VOICE_MODEL_ID="vm")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import server  # noqa: E402
 
-SCRIPT = []      # queue of fake model replies: each is dict(content=..., tools=[(name,args)])
-SEEN = {"bodies": [], "tts": []}
+SCRIPT = []      # queued fake Groq streaming replies
+GEMINI_SCRIPT = []  # queued Gemini replies: dict(content=..., tools=[(name,args)])
+SEEN = {"bodies": [], "gemini_bodies": [], "tts": []}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -24,6 +25,18 @@ class Fake(BaseHTTPRequestHandler):
         if self.path.endswith("/tts"):
             SEEN["tts"].append((body["text"], body["reference_id"], self.headers.get("model")))
             self.send_response(200); self.send_header("Content-Length", "4"); self.end_headers(); self.wfile.write(b"RIFF"); return
+        if "/openai/chat/completions" in self.path:
+            SEEN["gemini_bodies"].append(body)
+            r = GEMINI_SCRIPT.pop(0) if GEMINI_SCRIPT else {"content": "No tools needed."}
+            calls = [{"id": f"g{i}", "type": "function",
+                      "function": {"name": name, "arguments": json.dumps(args)}}
+                     for i, (name, args) in enumerate(r.get("tools", []))]
+            payload = {"choices": [{"message": {"role": "assistant", "content": r.get("content"),
+                                                  **({"tool_calls": calls} if calls else {})}}]}
+            raw = json.dumps(payload).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+            return
         SEEN["bodies"].append(body)
         r = SCRIPT.pop(0) if SCRIPT else {"content": "Done."}
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
@@ -43,6 +56,7 @@ def serve(handler):
 fake = serve(Fake); jarvis = server.make_server("127.0.0.1", 0)
 threading.Thread(target=jarvis.serve_forever, daemon=True).start()
 os.environ["GROQ_BASE"] = f"http://127.0.0.1:{fake.server_port}/v1"
+os.environ["GEMINI_BASE"] = f"http://127.0.0.1:{fake.server_port}/v1beta/openai"
 os.environ["FISH_BASE"] = f"http://127.0.0.1:{fake.server_port}/v1"
 BASE = f"http://127.0.0.1:{jarvis.server_port}"
 
@@ -66,7 +80,8 @@ def call(method, path, body=None, token=True, stream=False, on_event=None):
 
 class T(unittest.TestCase):
     def setUp(self):
-        SCRIPT.clear(); SEEN["bodies"].clear(); SEEN["tts"].clear()
+        SCRIPT.clear(); GEMINI_SCRIPT.clear()
+        SEEN["bodies"].clear(); SEEN["gemini_bodies"].clear(); SEEN["tts"].clear()
         for f in ("memory.json", "notes.json", "schedules.json", "hist.json", "summary.json"):
             server.jsave(f, [] if f != "summary.json" else "")
         server.HIST.clear()
@@ -93,7 +108,8 @@ class T(unittest.TestCase):
         self.assertIn("Current local time", SEEN["bodies"][-1]["messages"][0]["content"])
 
     def test_remember_persists_and_is_used(self):
-        SCRIPT.append({"tools": [("remember", {"text": "User prefers tea", "category": "preference"})]})
+        GEMINI_SCRIPT.append({"tools": [("remember", {"text": "User prefers tea", "category": "preference"})]})
+        GEMINI_SCRIPT.append({"content": "Memory saved."})
         SCRIPT.append({"content": "Noted."})
         call("POST", "/api/chat", {"text": "I like tea"}, stream=True)
         self.assertEqual(server.jload("memory.json", [])[0]["text"], "User prefers tea")
@@ -102,16 +118,20 @@ class T(unittest.TestCase):
         self.assertIn("User prefers tea", SEEN["bodies"][-1]["messages"][0]["content"])
 
     def test_remember_refuses_credentials(self):
-        SCRIPT.append({"tools": [("remember", {"text": "my api_key = abc123"})]}); SCRIPT.append({"content": "no"})
+        GEMINI_SCRIPT.append({"tools": [("remember", {"text": "my api_key = abc123"})]})
+        GEMINI_SCRIPT.append({"content": "The memory operation was rejected."})
+        SCRIPT.append({"content": "no"})
         call("POST", "/api/chat", {"text": "store it"}, stream=True)
         self.assertEqual(server.jload("memory.json", []), [])
-        self.assertIn("Refusing", SEEN["bodies"][-1]["messages"][-1]["content"])
+        self.assertIn("Refusing", SEEN["bodies"][-1]["messages"][0]["content"])
 
     def test_open_url_rejects_non_http(self):
-        SCRIPT.append({"tools": [("open_url", {"url": "file:///etc/passwd"})]}); SCRIPT.append({"content": "no"})
+        GEMINI_SCRIPT.append({"tools": [("open_url", {"url": "file:///etc/passwd"})]})
+        GEMINI_SCRIPT.append({"content": "The URL was rejected."}); SCRIPT.append({"content": "no"})
         evs = call("POST", "/api/chat", {"text": "open it"}, stream=True)
         self.assertFalse([e for e in evs if e["t"] == "action"])
-        SCRIPT.append({"tools": [("open_url", {"url": "https://example.com"})]}); SCRIPT.append({"content": "Opened."})
+        GEMINI_SCRIPT.append({"tools": [("open_url", {"url": "https://example.com"})]})
+        GEMINI_SCRIPT.append({"content": "The browser request was sent."}); SCRIPT.append({"content": "Opened."})
         evs = call("POST", "/api/chat", {"text": "open example"}, stream=True)
         self.assertEqual([e for e in evs if e["t"] == "action"][0]["v"]["url"], "https://example.com")
 
@@ -119,7 +139,9 @@ class T(unittest.TestCase):
         server.jsave("notes.json", [{"id": "1", "text": "keep me"}])
         for approve, expected in ((False, 1), (True, 0)):
             server.jsave("notes.json", [{"id": "1", "text": "keep me"}])
-            SCRIPT.append({"tools": [("delete_all_notes", {})]}); SCRIPT.append({"content": "Finished."})
+            GEMINI_SCRIPT.append({"tools": [("delete_all_notes", {})]})
+            GEMINI_SCRIPT.append({"content": "The note deletion result is ready."})
+            SCRIPT.append({"content": "Finished."})
 
             def on(ev, approve=approve):
                 if ev["t"] == "confirm": call("POST", "/api/confirm", {"id": ev["id"], "approve": approve})
@@ -128,7 +150,8 @@ class T(unittest.TestCase):
             self.assertEqual(len(server.jload("notes.json", [])), expected)
 
     def test_schedule_created_fires_and_is_saved(self):
-        SCRIPT.append({"tools": [("add_schedule", {"label": "Wake up", "time": "07:00", "days": [1, 2, 3, 4, 5]})]})
+        GEMINI_SCRIPT.append({"tools": [("add_schedule", {"label": "Wake up", "time": "07:00", "days": [1, 2, 3, 4, 5]})]})
+        GEMINI_SCRIPT.append({"content": "The schedule was created."})
         SCRIPT.append({"content": "Set."})
         call("POST", "/api/chat", {"text": "wake me at 7 on weekdays"}, stream=True)
         s = server.jload("schedules.json", [])
@@ -157,7 +180,9 @@ class T(unittest.TestCase):
         server._status_cache["t"] = 0
         st = call("GET", "/api/status")
         self.assertTrue(st["groq"]["ok"]); self.assertEqual(st["groq"]["models"], ["llama-3.3-70b-versatile"])
-        self.assertNotIn("gsk_test", json.dumps(st))
+        self.assertTrue(st["gemini"]["configured"])
+        self.assertEqual(st["gemini"]["model"], "gemini-3.5-flash-lite")
+        self.assertNotIn("gsk_test", json.dumps(st)); self.assertNotIn("gemini_test", json.dumps(st))
 
     def test_interrupted_tool_call_history_is_repaired(self):
         server.HIST.extend([{"role": "user", "content": "a"}, {"role": "assistant", "content": None, "tool_calls": [{"id": "z", "type": "function", "function": {"name": "get_time", "arguments": "{}"}}]}])
