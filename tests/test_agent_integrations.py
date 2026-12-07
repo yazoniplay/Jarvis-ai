@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import server
@@ -26,6 +27,20 @@ class AgentToolTests(unittest.TestCase):
     def test_github_rejects_unknown_operation(self):
         with self.assertRaises(ValueError):
             agent_integrations.github_action("run_shell", "owner/repo")
+
+    def test_computer_task_reports_partial_progress(self):
+        with patch.object(agent_integrations, "_windows_only"), patch.object(
+            agent_integrations, "desktop_action",
+            side_effect=[{"ok": True}, RuntimeError("window disappeared")],
+        ):
+            result = agent_integrations.computer_task([
+                {"action": "launch_app", "name": "Teams"},
+                {"action": "desktop_click", "x": 20, "y": 30},
+            ])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["steps_completed"], 1)
+        self.assertEqual(result["failed_step"], 2)
+        self.assertEqual(result["results"][0]["action"], "launch_app")
 
 
 if __name__ == "__main__":
