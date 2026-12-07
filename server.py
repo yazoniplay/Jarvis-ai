@@ -280,7 +280,7 @@ def exec_tool(c, ctx, emit):
 
 def web_confirm(t, args, emit):
     cid = str(uuid.uuid4()); ev = threading.Event(); PENDING[cid] = {"ev": ev, "ok": False}
-    emit({"t": "confirm", "id": cid, "tool": "J.A.R.V.I.S.", "description": "Should I execute?\\n" + t["description"] + "\\nPlan: " + json.dumps(args, ensure_ascii=False)[:1200]})
+    emit({"t": "confirm", "id": cid, "tool": "J.A.R.V.I.S.", "description": "Should I execute?\n" + t["description"] + "\nPlan: " + json.dumps(args, ensure_ascii=False)[:1200]})
     ev.wait(60)
     return PENDING.pop(cid, {}).get("ok", False)
 
