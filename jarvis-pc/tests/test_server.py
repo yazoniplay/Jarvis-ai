@@ -1,0 +1,171 @@
+"""Integration tests with fake Groq / Fish Audio providers. Run: python -m unittest discover tests"""
+import json, os, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+tmp = tempfile.mkdtemp()
+os.environ.update(JARVIS_DATA=tmp, JARVIS_PC_AUDIO="0", GROQ_API_KEY="gsk_test", FISH_AUDIO_API_KEY="fk", FISH_AUDIO_VOICE_MODEL_ID="vm")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import server  # noqa: E402
+
+SCRIPT = []      # queue of fake model replies: each is dict(content=..., tools=[(name,args)])
+SEEN = {"bodies": [], "tts": []}
+
+
+class Fake(BaseHTTPRequestHandler):
+    log_message = lambda *a: None
+
+    def do_GET(self):
+        d = json.dumps({"data": [{"id": "llama-3.3-70b-versatile"}, {"id": "whisper-large-v3"}]}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(d))); self.end_headers(); self.wfile.write(d)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/tts"):
+            SEEN["tts"].append((body["text"], body["reference_id"], self.headers.get("model")))
+            self.send_response(200); self.send_header("Content-Length", "4"); self.end_headers(); self.wfile.write(b"RIFF"); return
+        SEEN["bodies"].append(body)
+        r = SCRIPT.pop(0) if SCRIPT else {"content": "Done."}
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+        w = lambda delta: self.wfile.write(("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n").encode())
+        for word in (r.get("content") or "").split(" "):
+            if word: w({"content": word + " "})
+        for i, (n, a) in enumerate(r.get("tools", [])):
+            w({"tool_calls": [{"index": i, "id": f"c{i}", "function": {"name": n, "arguments": json.dumps(a)}}]})
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def serve(handler):
+    s = ThreadingHTTPServer(("127.0.0.1", 0), handler); s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start(); return s
+
+
+fake = serve(Fake); jarvis = server.make_server("127.0.0.1", 0)
+threading.Thread(target=jarvis.serve_forever, daemon=True).start()
+os.environ["GROQ_BASE"] = f"http://127.0.0.1:{fake.server_port}/v1"
+os.environ["FISH_BASE"] = f"http://127.0.0.1:{fake.server_port}/v1"
+BASE = f"http://127.0.0.1:{jarvis.server_port}"
+
+
+def call(method, path, body=None, token=True, stream=False, on_event=None):
+    req = urllib.request.Request(BASE + path, json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"Content-Type": "application/json", **({"X-Token": server.TOKEN} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            if stream:
+                evs = []
+                for line in r:
+                    ev = json.loads(line); evs.append(ev)
+                    if on_event: on_event(ev)
+                return evs
+            raw = r.read()
+            return json.loads(raw) if r.headers["Content-Type"] == "application/json" else raw
+    except urllib.error.HTTPError as e:
+        return {"_status": e.code, **json.loads(e.read() or b"{}")}
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        SCRIPT.clear(); SEEN["bodies"].clear(); SEEN["tts"].clear()
+        for f in ("memory.json", "notes.json", "schedules.json", "hist.json", "summary.json"):
+            server.jsave(f, [] if f != "summary.json" else "")
+        server.HIST.clear()
+
+    def test_auth_required(self):
+        self.assertEqual(call("GET", "/api/state", token=False)["_status"], 401)
+        self.assertEqual(call("POST", "/api/chat", {"text": "hi"}, token=False)["_status"], 401)
+
+    def test_streaming_chat_and_context(self):
+        SCRIPT.append({"content": "Good evening. All systems nominal."})
+        evs = call("POST", "/api/chat", {"text": "hello"}, stream=True)
+        self.assertEqual("".join(e["v"] for e in evs if e["t"] == "text").strip(), "Good evening. All systems nominal.")
+        self.assertEqual(evs[-1]["t"], "done")
+        SCRIPT.append({"content": "Again."})
+        call("POST", "/api/chat", {"text": "second"}, stream=True)
+        roles = [m["role"] for m in SEEN["bodies"][-1]["messages"]]
+        self.assertEqual(roles, ["system", "user", "assistant", "user"])       # multi-turn context kept
+        self.assertIn("Current local time", SEEN["bodies"][-1]["messages"][0]["content"])
+
+    def test_remember_persists_and_is_used(self):
+        SCRIPT.append({"tools": [("remember", {"text": "User prefers tea", "category": "preference"})]})
+        SCRIPT.append({"content": "Noted."})
+        call("POST", "/api/chat", {"text": "I like tea"}, stream=True)
+        self.assertEqual(server.jload("memory.json", [])[0]["text"], "User prefers tea")
+        SCRIPT.append({"content": "ok"})
+        call("POST", "/api/chat", {"text": "what do I like"}, stream=True)
+        self.assertIn("User prefers tea", SEEN["bodies"][-1]["messages"][0]["content"])
+
+    def test_remember_refuses_credentials(self):
+        SCRIPT.append({"tools": [("remember", {"text": "my api_key = abc123"})]}); SCRIPT.append({"content": "no"})
+        call("POST", "/api/chat", {"text": "store it"}, stream=True)
+        self.assertEqual(server.jload("memory.json", []), [])
+        self.assertIn("Refusing", SEEN["bodies"][-1]["messages"][-1]["content"])
+
+    def test_open_url_rejects_non_http(self):
+        SCRIPT.append({"tools": [("open_url", {"url": "file:///etc/passwd"})]}); SCRIPT.append({"content": "no"})
+        evs = call("POST", "/api/chat", {"text": "open it"}, stream=True)
+        self.assertFalse([e for e in evs if e["t"] == "action"])
+        SCRIPT.append({"tools": [("open_url", {"url": "https://example.com"})]}); SCRIPT.append({"content": "Opened."})
+        evs = call("POST", "/api/chat", {"text": "open example"}, stream=True)
+        self.assertEqual([e for e in evs if e["t"] == "action"][0]["v"]["url"], "https://example.com")
+
+    def test_confirmation_required_and_deny(self):
+        server.jsave("notes.json", [{"id": "1", "text": "keep me"}])
+        for approve, expected in ((False, 1), (True, 0)):
+            server.jsave("notes.json", [{"id": "1", "text": "keep me"}])
+            SCRIPT.append({"tools": [("delete_all_notes", {})]}); SCRIPT.append({"content": "Finished."})
+
+            def on(ev, approve=approve):
+                if ev["t"] == "confirm": call("POST", "/api/confirm", {"id": ev["id"], "approve": approve})
+            evs = call("POST", "/api/chat", {"text": "wipe notes"}, stream=True, on_event=on)
+            self.assertTrue([e for e in evs if e["t"] == "confirm"])
+            self.assertEqual(len(server.jload("notes.json", [])), expected)
+
+    def test_schedule_created_fires_and_is_saved(self):
+        SCRIPT.append({"tools": [("add_schedule", {"label": "Wake up", "time": "07:00", "days": [1, 2, 3, 4, 5]})]})
+        SCRIPT.append({"content": "Set."})
+        call("POST", "/api/chat", {"text": "wake me at 7 on weekdays"}, stream=True)
+        s = server.jload("schedules.json", [])
+        self.assertEqual((s[0]["time"], s[0]["days"]), ("07:00", [1, 2, 3, 4, 5]))
+        sat, mon = datetime(2026, 12, 12, 7, 0), datetime(2026, 12, 7, 7, 0)   # Saturday / Monday
+        self.assertEqual(server.due_schedules(sat), [])
+        due = server.due_schedules(mon)
+        self.assertEqual(len(due), 1)
+        self.assertEqual(server.due_schedules(mon), [])                         # no double fire in the same minute
+        SCRIPT.append({"content": "Good morning. It is seven o'clock."})
+        server.fire(due[0])
+        ev = call("GET", "/api/state?since=0")["events"]
+        self.assertIn("Good morning", ev[-1]["text"])
+        self.assertIn("Scheduled trigger", SEEN["bodies"][-1]["messages"][-1]["content"])
+
+    def test_one_shot_schedule_removed_after_firing(self):
+        server.jsave("schedules.json", [{"id": "x", "label": "once", "time": "09:30", "days": [], "repeat": False, "prompt": "p", "last": ""}])
+        self.assertEqual(len(server.due_schedules(datetime(2026, 12, 7, 9, 30))), 1)
+        self.assertEqual(server.jload("schedules.json", []), [])
+
+    def test_voice_uses_configured_voice_and_model(self):
+        self.assertEqual(call("POST", "/api/tts", {"text": "Hello."}), b"RIFF")
+        self.assertEqual(SEEN["tts"][-1], ("Hello.", "vm", "s2.1-pro-free"))
+
+    def test_status_never_leaks_keys_and_lists_models(self):
+        server._status_cache["t"] = 0
+        st = call("GET", "/api/status")
+        self.assertTrue(st["groq"]["ok"]); self.assertEqual(st["groq"]["models"], ["llama-3.3-70b-versatile"])
+        self.assertNotIn("gsk_test", json.dumps(st))
+
+    def test_interrupted_tool_call_history_is_repaired(self):
+        server.HIST.extend([{"role": "user", "content": "a"}, {"role": "assistant", "content": None, "tool_calls": [{"id": "z", "type": "function", "function": {"name": "get_time", "arguments": "{}"}}]}])
+        self.assertEqual([m["role"] for m in server.clean(server.HIST)], ["user"])
+
+    def test_sentence_splitter(self):
+        out, rest = server.split_sentences("Hello there. It is 7.30 now! Next", False)
+        self.assertEqual(out, ["Hello there.", "It is 7.30 now!"]); self.assertEqual(rest, "Next")
+
+    def test_settings_persist_and_clamp(self):
+        r = call("PUT", "/api/settings", {"temperature": 9, "speed": 0.1, "model": "m"})
+        self.assertEqual((r["temperature"], r["speed"]), (2.0, 0.5))
+        self.assertEqual(call("GET", "/api/settings")["model"], "m")
+
+
+if __name__ == "__main__":
+    unittest.main()
