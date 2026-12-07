@@ -69,9 +69,13 @@ DEFAULTS = {
 
 
 def get_settings():
-    s = {**DEFAULTS, **jload("settings.json", {})}
-    if env("GROQ_MODEL") and "model" not in jload("settings.json", {}):
+    stored = jload("settings.json", {})
+    s = {**DEFAULTS, **stored}
+    if env("GROQ_MODEL") and "model" not in stored:
         s["model"] = env("GROQ_MODEL")
+    # Earlier Gemini-only experiments may have saved a Gemini model in settings.json.
+    if str(s.get("model", "")).startswith("gemini-"):
+        s["model"] = env("GROQ_MODEL", "llama-3.3-70b-versatile")
     return s
 
 
