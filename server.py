@@ -68,9 +68,13 @@ DEFAULTS = {
 
 
 def get_settings():
-    s = {**DEFAULTS, **jload("settings.json", {})}
-    if env("GEMINI_MODEL") and "model" not in jload("settings.json", {}):
+    stored = jload("settings.json", {})
+    s = {**DEFAULTS, **stored}
+    if env("GEMINI_MODEL") and "model" not in stored:
         s["model"] = env("GEMINI_MODEL")
+    # Replace any model saved by the former Groq configuration.
+    if not str(s.get("model", "")).startswith("gemini-"):
+        s["model"] = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
     return s
 
 
