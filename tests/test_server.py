@@ -101,6 +101,7 @@ class T(unittest.TestCase):
         evs = call("POST", "/api/chat", {"text": "hello"}, stream=True)
         self.assertEqual("".join(e["v"] for e in evs if e["t"] == "text").strip(), "Good evening. All systems nominal.")
         self.assertEqual(evs[-1]["t"], "done")
+        self.assertNotIn("tools", SEEN["bodies"][-1])  # Groq is chat-only; Gemini owns tool routing
         SCRIPT.append({"content": "Again."})
         call("POST", "/api/chat", {"text": "second"}, stream=True)
         roles = [m["role"] for m in SEEN["bodies"][-1]["messages"]]
