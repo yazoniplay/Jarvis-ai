@@ -250,7 +250,7 @@ def desktop_action(action, args):
     raise ValueError("Unsupported desktop action: " + action)
 
 
-def computer_task(steps):
+def computer_task(steps, visual_inspector=None):
     _windows_only()
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise ValueError("A task must contain between 1 and 20 steps.")
@@ -262,7 +262,11 @@ def computer_task(steps):
         action = str(step.get("action", "")).lower()
         args = {k: v for k, v in step.items() if k != "action"}
         try:
-            if action in {"launch_app", "desktop_click", "desktop_click_control", "desktop_type", "desktop_hotkey",
+            if action == "desktop_visual_inspect":
+                if visual_inspector is None:
+                    raise RuntimeError("Visual inspection is not configured.")
+                value = visual_inspector()
+            elif action in {"launch_app", "desktop_click", "desktop_click_control", "desktop_type", "desktop_hotkey",
                           "desktop_press", "desktop_scroll", "desktop_inspect"}:
                 mapped = {"desktop_click": "click", "desktop_click_control": "click_control", "desktop_type": "type", "desktop_hotkey": "hotkey",
                           "desktop_press": "press", "desktop_scroll": "scroll",
