@@ -1,31 +1,78 @@
-# J.A.R.V.I.S. — PC server edition
+# J.A.R.V.I.S. — Windows PC assistant
 
-Runs on your computer with **Python only (standard library, nothing to install)**.
-Your keys stay in `.env`; memory, notes and schedules are saved in `data/`.
-Alarms and wake-ups fire from the server, so they work with no browser tab open.
+J.A.R.V.I.S. runs locally on Windows. The existing browser UI in `ui.html` is kept as-is; the Python server adds desktop automation, persistent browser automation, Tavily web search and GitHub repository operations.
 
-## Setup (2 minutes)
-1. Unzip this folder anywhere.
-2. Copy `.env.example` to `.env` and fill in your Groq key, Fish Audio key and voice model ID.
-3. Double-click `start_jarvis.bat` (Windows) or run `python3 server.py`.
-4. Open the link printed in the window (`http://127.0.0.1:3000/?t=...`). It contains your private access token; the page remembers it.
+Your Groq, Fish Audio, Tavily and GitHub credentials stay in the local `.env` file. Do not commit that file.
 
-Keep the server window open. To start it automatically, put a shortcut to `start_jarvis.bat` in
-`shell:startup` (press Win+R, type `shell:startup`).
+## Setup
 
-## Phone
-- Put `JARVIS_HOST=0.0.0.0` in `.env`, restart, and open the second link printed (`http://<PC-IP>:3000/?t=...`) on your phone while on the same Wi-Fi. If Windows asks, allow Python through the firewall for private networks.
-- Typing and voice replies work. The page's microphone button does NOT work over plain http on a phone (browsers require https); use your phone keyboard's dictation key instead.
-- Anyone with the link (it contains the token) can use your assistant and your API credit. Don't share it; delete `data/token.txt` and restart to get a new one.
+1. Install Python 3.11 or newer and Google Chrome.
+2. Copy `.env.example` to `.env`.
+3. Add your Groq and Fish Audio credentials. Add `TAVILY_API_KEY` for web search and `GITHUB_TOKEN` for GitHub operations.
+4. Open Command Prompt in this folder and install dependencies:
 
-## What it can do
-Chat with memory that persists, alarms/wake-ups/routines (say "wake me at 7 every weekday"), notes, system info, open websites, and launch apps from an allowlist (edit `data/apps.json`; e.g. `"chrome": ["cmd","/c","start","chrome"]`).
-Scheduled messages are spoken on the PC's speakers (set `JARVIS_PC_AUDIO=0` to disable; then an open browser page speaks them instead).
+   ```bat
+   python -m pip install -r requirements.txt
+   python -m playwright install chromium
+   ```
 
-## Limits
-- The computer must be on and awake, and the server running. It cannot wake a sleeping or powered-off PC, and a phone won't ring from this; keep a phone alarm as backup for anything critical.
-- Schedules that come due while the server is off are skipped.
-- Not implemented: calendar sync, web search, reading files, controlling arbitrary programs.
+5. Double-click `start_jarvis.bat`.
+6. Open the local URL printed in the server window.
+
+The browser automation first tries your installed Chrome. If it cannot launch Chrome, it falls back to Playwright's Chromium. The first Playwright browser installation is required for that fallback.
+
+## What JARVIS can do
+
+### Windows desktop
+
+- Launch applications by their Windows Start Menu names, including applications not listed in a fixed allowlist.
+- Inspect visible application windows and their accessible UI controls.
+- Click screen coordinates, type text, press keys and use keyboard shortcuts.
+- Execute a multi-step task after one approval.
+
+Example: "Open Teams, inspect the window, and prepare a message to Alex saying I will be five minutes late. Ask me before sending."
+
+### Browser automation
+
+- Keep a persistent browser profile under `data/browser-profile`, so website sign-ins can persist between runs.
+- Navigate to websites, inspect page text, click text or accessible buttons, fill labeled fields, upload a local file and scroll.
+- Use YouTube and YouTube Studio through the normal website interface.
+
+For an upload, provide the exact local file path and the title/description. JARVIS should inspect the page and ask for approval before the upload/publishing task.
+
+### Web search
+
+- `tavily_search` searches the live web and returns an answer plus source URLs and snippets.
+- Tavily search is for research; browser automation performs website interactions.
+
+### GitHub
+
+- Read repository metadata, list directories and read files.
+- Create/update files or delete files through GitHub's API.
+- File writes create a commit directly on the selected remote branch. This does not push arbitrary uncommitted files from a local working directory.
+
+For a fine-grained GitHub PAT, grant access only to the repositories you intend JARVIS to use and the minimum required **Contents: Read and write** permission (plus repository metadata access). Set it as `GITHUB_TOKEN` in `.env`. Never paste the PAT into chat or commit it to the repository.
+
+## Approval model
+
+JARVIS builds a complete `computer_task` plan and asks "Should I execute?" once before running its steps. GitHub writes also require approval. Read-only web search and repository reads do not. If a task changes materially, JARVIS should present the revised plan for approval.
+
+The UI's existing confirmation dialog is reused; `ui.html` has not been changed.
+
+## Local data
+
+- `data/memory.json`, `hist.json`, `notes.json` and `schedules.json`: assistant data.
+- `data/browser-profile/`: persistent browser cookies and sign-in state.
+- `data/token.txt`: local UI access token.
+
+The `.env` file and `data/` directory are ignored by Git.
 
 ## Tests
-`python -m unittest discover tests` — runs against fake Groq/Fish servers (no keys or credit used).
+
+Run the existing server tests and integration registration tests:
+
+```bat
+python -m unittest discover -s tests -v
+```
+
+Desktop and browser actions require a logged-in Windows desktop session. The Python server must remain running while JARVIS operates the PC.
