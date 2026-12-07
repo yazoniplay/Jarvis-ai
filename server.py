@@ -548,7 +548,7 @@ def groq_stream(q, on_text, task_context=""):
         if isinstance(answer, list):
             answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
         answer = str(answer or "")
-        for piece in re.findall(r"\\S+\\s*", answer):
+        for piece in re.findall(r"\S+\s*", answer):
             on_text(piece)
         return {"content": answer}
     content = []
