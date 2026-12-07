@@ -326,7 +326,7 @@ _STEP = {"type": "object", "properties": {
 
 
 @tool("computer_task",
-      "Execute an approved multi-step Windows desktop or browser task. Use desktop_inspect for accessible controls and desktop_visual_inspect for screenshot interpretation by a Groq vision model. "
+      "Execute an approved multi-step Windows desktop or browser task. Use desktop_inspect for accessible controls and desktop_visual_inspect for screenshot interpretation by Gemini 3.5 Flash-Lite. "
       "Use browser_snapshot to inspect the current page before clicking or filling. Supports launching any installed app, "
       "desktop mouse/keyboard input, browser navigation/clicking/forms/uploads, and opening URLs. "
       "Put the complete plan in steps so JARVIS asks for approval once before executing the task. "
