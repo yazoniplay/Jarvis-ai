@@ -70,6 +70,12 @@ class T(unittest.TestCase):
         for f in ("memory.json", "notes.json", "schedules.json", "hist.json", "summary.json"):
             server.jsave(f, [] if f != "summary.json" else "")
         server.HIST.clear()
+        # The integration suite deliberately exercises Groq 429 handling in
+        # another test module. Do not let its simulated per-key cooldowns leak
+        # into these HTTP endpoint tests, which use a local fake Groq server.
+        with server._GROQ_KEY_LOCK:
+            server._GROQ_KEY_COOLDOWNS.clear()
+            server._GROQ_KEY_INDEX = 0
 
     def test_auth_required(self):
         self.assertEqual(call("GET", "/api/state", token=False)["_status"], 401)
