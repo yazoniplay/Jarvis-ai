@@ -178,15 +178,17 @@ def desktop_action(action, args):
         keys = args.get("keys") or []
         allowed = {"ctrl", "alt", "shift", "win", "enter", "tab", "esc", "escape",
                    "space", "backspace", "delete", "home", "end", "up", "down",
-                   "left", "right", "a", "c", "v", "x", "z", "s", "w", "t", "f"}
-        if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or any(str(k).lower() not in allowed for k in keys):
+                   "left", "right", "pageup", "pagedown", "insert", "capslock"}
+        valid = lambda key: str(key).lower() in allowed or bool(re.fullmatch(r"[a-z0-9]|f(?:[1-9]|1[0-2])", str(key).lower()))
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 4 or any(not valid(k) for k in keys):
             raise ValueError("Unsupported hotkey combination.")
         pyautogui.hotkey(*[str(k).lower() for k in keys])
         return {"ok": True}
     if action == "press":
         key = str(args.get("key", "")).lower()
         if key not in {"enter", "tab", "esc", "escape", "space", "backspace", "delete",
-                       "home", "end", "up", "down", "left", "right"}:
+                       "home", "end", "up", "down", "left", "right", "pageup", "pagedown",
+                       "insert"} and not re.fullmatch(r"[a-z0-9]|f(?:[1-9]|1[0-2])", key):
             raise ValueError("Unsupported key.")
         pyautogui.press(key)
         return {"ok": True}
