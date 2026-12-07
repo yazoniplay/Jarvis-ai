@@ -1,5 +1,5 @@
 """Integration tests with fake Groq / Fish Audio providers. Run: python -m unittest discover tests"""
-import json, os, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
+import io, json, os, sys, tempfile, threading, time, unittest, urllib.request, urllib.error
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -180,6 +180,21 @@ class T(unittest.TestCase):
         self.assertTrue(st["gemini"]["configured"])
         self.assertEqual(st["gemini"]["model"], "gemini-3.5-flash-lite")
         self.assertNotIn("gsk_test", json.dumps(st)); self.assertNotIn("gemini_test", json.dumps(st))
+
+    def test_groq_rate_limit_falls_back_to_gemini_for_chat(self):
+        payload = {"choices": [{"message": {"content": "Gemini fallback is online."}}]}
+        chunks = []
+        with patch.object(server, "groq_request", side_effect=RuntimeError(
+            "All configured Groq keys failed: key slot 1: HTTP 429 (rate limited)"
+        )), patch.object(server, "gemini_request",
+                         return_value=io.BytesIO(json.dumps(payload).encode())) as fallback:
+            result = server.groq_stream("hello", chunks.append, "")
+        self.assertEqual(result["content"], "Gemini fallback is online.")
+        self.assertEqual("".join(chunks), result["content"])
+        body = fallback.call_args.args[0]
+        self.assertEqual(body["model"], "gemini-3.5-flash-lite")
+        self.assertNotIn("tools", body)
+        self.assertIn("CHAT-ONLY MODE", body["messages"][0]["content"])
 
     def test_interrupted_tool_call_history_is_repaired(self):
         server.HIST.extend([{"role": "user", "content": "a"}, {"role": "assistant", "content": None, "tool_calls": [{"id": "z", "type": "function", "function": {"name": "get_time", "arguments": "{}"}}]}])
