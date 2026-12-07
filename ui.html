@@ -41,7 +41,7 @@ body.calm .r,body.calm .core{animation:none}
 <div class="hud">
 <header><span>J.A.R.V.I.S. v0.1.0</span><span id="clock"></span></header>
 <div class="col side">
-  <div class="panel"><h3>SYSTEM</h3><div class="row"><span>Gemini</span><span id="sGroq">…</span></div><div class="row"><span>Fish Audio</span><span id="sFish">…</span></div><div class="row"><span>Voice latency</span><span id="sLat">—</span></div><div class="row"><span>Scheduler</span><span id="sSch">not armed</span></div><div class="row"><span>Mic</span><span id="sMic">off</span></div></div>
+  <div class="panel"><h3>SYSTEM</h3><div class="row"><span>Groq</span><span id="sGroq">…</span></div><div class="row"><span>Fish Audio</span><span id="sFish">…</span></div><div class="row"><span>Voice latency</span><span id="sLat">—</span></div><div class="row"><span>Scheduler</span><span id="sSch">not armed</span></div><div class="row"><span>Mic</span><span id="sMic">off</span></div></div>
   <div class="panel" style="max-height:30%;overflow:auto"><h3>SCHEDULE</h3><div id="sch"></div></div>
   <div class="panel" style="flex:1;overflow:auto"><h3>MEMORY</h3><div id="mem">—</div></div>
 </div>
@@ -69,7 +69,7 @@ body.calm .r,body.calm .core{animation:none}
 </div>
 </div>
 <dialog id="dlg"><h3 style="letter-spacing:.3em;margin-top:0">SETTINGS</h3>
-<label>GEMINI MODEL</label><input type="text" id="fModel" list="mlist" style="width:100%"><datalist id="mlist"></datalist>
+<label>GROQ MODEL</label><input type="text" id="fModel" list="mlist" style="width:100%"><datalist id="mlist"></datalist>
 <label>TEMPERATURE <span id="vT"></span></label><input type="range" id="fTemp" min="0" max="1.5" step=".05" style="width:100%">
 <label>SPEECH SPEED <span id="vS"></span></label><input type="range" id="fSpeed" min=".6" max="1.5" step=".05" style="width:100%">
 <label>PLAYBACK VOLUME <span id="vV"></span></label><input type="range" id="fVol" min="0" max="1" step=".05" value="1" style="width:100%">
@@ -132,7 +132,7 @@ function makeSpeaker(start){
   return{text(t){if(tok!==speakTok)return;buf+=t;take(false).forEach(push)},flush(){if(tok!==speakTok)return;take(true).forEach(push)},end(){ended=true;kick()},finished};
 }
 
-// ---- conversation (Gemini handles chat, tools and memory) ----
+// ---- conversation (the server runs Groq, tools and memory; we stream the result) ----
 async function send(text){
   if(!text.trim())return;ctl?.abort();stopSpeech();if(state==="SPEAKING")go("INTERRUPTED");
   const my=ctl=new AbortController(),t0=performance.now();log("u",text);
@@ -190,9 +190,10 @@ async function refresh(){try{
     if(e.text){log("j",e.text);if(!pcAudio&&state==="IDLE"){const sp=makeSpeaker(performance.now());sp.text(e.text+" ");sp.flush();sp.end()}}}
 }catch(e){$("sSch").textContent="offline"}}
 async function status(){try{const s=await api("/api/status");
-  $("sGroq").textContent=s.gemini.configured?"configured":"no key";$("sFish").textContent=s.fish.configured?"configured":"no key";
-  if(!s.gemini.configured||!s.fish.configured)log("err","Missing keys. Edit the .env file next to server.py and restart the server.");
-  $("mlist").innerHTML="";(s.gemini.models||[]).forEach(id=>{const o=document.createElement("option");o.value=id;$("mlist").append(o)})}
+  $("sGroq").textContent=!s.groq.configured?"no key":s.groq.ok?"online":"error";$("sFish").textContent=s.fish.configured?"configured":"no key";
+  if(!s.groq.configured||!s.fish.configured)log("err","Missing keys. Edit the .env file next to server.py and restart the server.");
+  if(s.groq.configured&&!s.groq.ok)log("err","Groq check failed: "+s.groq.error);
+  $("mlist").innerHTML="";(s.groq.models||[]).forEach(id=>{const o=document.createElement("option");o.value=id;$("mlist").append(o)})}
   catch(e){log("err",e.message)}}
 function applyMotion(){document.body.classList.toggle("calm",ui.calm||matchMedia("(prefers-reduced-motion: reduce)").matches)}
 function fill(){$("fModel").value=cfg.model;$("fTemp").value=cfg.temperature;$("fSpeed").value=cfg.speed;$("fPers").value=cfg.personality;$("fVol").value=ui.volume;$("fCalm").checked=ui.calm}
