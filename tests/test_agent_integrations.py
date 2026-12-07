@@ -18,12 +18,18 @@ class AgentToolTests(unittest.TestCase):
         for name in ("computer_task", "tavily_search", "github_read", "github_write"):
             self.assertIn(name, server.TOOLS)
         self.assertIn("desktop_visual_inspect", server.TOOLS["computer_task"]["parameters"]["properties"]["steps"]["items"]["properties"]["action"]["enum"])
+        self.assertIn("Gemini", server.TOOLS["computer_task"]["description"])
 
     def test_mutating_tools_require_approval(self):
         self.assertTrue(server.TOOLS["computer_task"]["confirm"])
         self.assertTrue(server.TOOLS["github_write"]["confirm"])
         self.assertFalse(server.TOOLS["github_read"]["confirm"])
         self.assertFalse(server.TOOLS["tavily_search"]["confirm"])
+
+    def test_gemini_is_the_task_and_vision_provider(self):
+        self.assertEqual(server.env("GEMINI_MODEL", "gemini-3.5-flash-lite"), "gemini-3.5-flash-lite")
+        self.assertTrue(callable(server.gemini_task_turn))
+        self.assertTrue(callable(server.gemini_visual_inspect))
 
     def test_groq_key_slots_are_loaded_in_order_and_deduplicated(self):
         names = ["GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4", "GROQ_API_KEY_5"]
