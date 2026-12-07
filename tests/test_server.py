@@ -106,7 +106,7 @@ class T(unittest.TestCase):
 
         call("POST", "/api/chat", {"text": "store it"}, stream=True)
         self.assertEqual(server.jload("memory.json", []), [])
-        self.assertIn("Refusing", SEEN["gemini_bodies"][-1]["messages"][0]["content"])
+        self.assertIn("Refusing", SEEN["gemini_bodies"][-1]["messages"][-1]["content"])
 
     def test_open_url_rejects_non_http(self):
         GEMINI_SCRIPT.append({"tools": [("open_url", {"url": "file:///etc/passwd"})]})
@@ -174,9 +174,9 @@ class T(unittest.TestCase):
         self.assertEqual(out, ["Hello there.", "It is 7.30 now!"]); self.assertEqual(rest, "Next")
 
     def test_settings_persist_and_clamp(self):
-        r = call("PUT", "/api/settings", {"temperature": 9, "speed": 0.1, "model": "m"})
+        r = call("PUT", "/api/settings", {"temperature": 9, "speed": 0.1, "model": "gemini-test-model"})
         self.assertEqual((r["temperature"], r["speed"]), (2.0, 0.5))
-        self.assertEqual(call("GET", "/api/settings")["model"], "m")
+        self.assertEqual(call("GET", "/api/settings")["model"], "gemini-test-model")
 
 
 if __name__ == "__main__":
