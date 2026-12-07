@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """J.A.R.V.I.S. server. Python standard library only -- nothing to install.
 
-Runs the assistant's brain on your computer: Groq reasoning, Fish Audio voice,
+Runs the assistant's brain on your computer: Groq chat, Gemini task execution and vision, Fish Audio voice,
 persistent memory, schedules/alarms that fire even when no browser is open,
 and an allowlisted set of tools. The web UI (ui.html) is served from here and
 can be opened from a phone on the same network.
@@ -552,11 +552,13 @@ def ctx_msgs():
 def groq_stream(q, on_text, task_context=""):
     s = get_settings()
     system = system_prompt(q)
+    system += "\n\nCHAT-ONLY MODE: You are the normal conversation model. You cannot invoke tools, control the PC, browse, or perform actions. "
+    system += "Only describe an action as completed when verified task-execution results are included below."
     if task_context:
         system += "\n\nGEMINI TASK EXECUTION RESULTS (verified tool outputs; use these to answer the user accurately):\n" + task_context[:16000]
     resp = groq_request({"model": s["model"], "temperature": s["temperature"], "stream": True,
                          "messages": [{"role": "system", "content": system}] + ctx_msgs()})
-    content, calls = [], {}
+    content = []
     with resp:
         for raw in resp:
             line = raw.decode("utf8", "replace").strip()
@@ -571,14 +573,7 @@ def groq_stream(q, on_text, task_context=""):
                 continue
             if dl.get("content"):
                 content.append(dl["content"]); on_text(dl["content"])
-            for tc in dl.get("tool_calls") or []:
-                c = calls.setdefault(tc.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                if tc.get("id"):
-                    c["id"] = tc["id"]
-                f = tc.get("function") or {}
-                c["function"]["name"] += f.get("name") or ""
-                c["function"]["arguments"] += f.get("arguments") or ""
-    return {"content": "".join(content), "tool_calls": [calls[k] for k in sorted(calls)]}
+    return {"content": "".join(content)}
 
 
 def run_turn(text, emit, ctx):
