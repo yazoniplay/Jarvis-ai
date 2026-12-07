@@ -106,6 +106,16 @@ class AgentToolTests(unittest.TestCase):
         finally:
             server._GROQ_KEY_INDEX = original_index
 
+    def test_browser_opens_in_the_users_default_browser(self):
+        url = "https://www.youtube.com/results?search_query=Minecraft"
+        with patch.object(agent_integrations, "_windows_only"), patch.object(
+            agent_integrations.webbrowser, "open", return_value=True
+        ) as open_browser:
+            result = agent_integrations.browser_action("open", {"url": url})
+        open_browser.assert_called_once_with(url, new=2, autoraise=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["browser"], "Windows default browser")
+
     def test_github_requires_owner_repo(self):
         with self.assertRaises(ValueError):
             agent_integrations.github_action("get_repo", "not-a-repository")
