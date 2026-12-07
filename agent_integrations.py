@@ -67,8 +67,13 @@ def _browser_worker():
                 page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 result["value"] = {"ok": True, "url": page.url, "title": page.title()}
             elif action == "snapshot":
+                controls = page.locator("a,button,input,textarea,select,[role='button']").evaluate_all(
+                    "(els) => els.slice(0, 100).map(e => ({tag:e.tagName.toLowerCase(), role:e.getAttribute('role') || '', "
+                    "text:(e.innerText || e.getAttribute('aria-label') || e.getAttribute('placeholder') || '').trim().slice(0,160), "
+                    "placeholder:e.getAttribute('placeholder') || '', href:e.href || ''}))")
                 result["value"] = {"url": page.url, "title": page.title(),
-                                   "text": page.locator("body").inner_text(timeout=12000)[:14000]}
+                                   "text": page.locator("body").inner_text(timeout=12000)[:14000],
+                                   "interactive_elements": controls}
             elif action == "click_text":
                 page.get_by_text(str(args["text"]), exact=False).first.click(timeout=15000)
                 result["value"] = {"ok": True, "url": page.url}
