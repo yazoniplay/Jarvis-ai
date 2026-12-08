@@ -122,6 +122,21 @@ class T(unittest.TestCase):
         self.assertEqual(SEEN["gemini_bodies"][0]["tool_choice"], "required")
         self.assertEqual(execute.call_args.args[0]["function"]["name"], "computer_task")
 
+    def test_approved_computer_plan_does_not_prompt_again_for_tainted_steps(self):
+        server.TAINT["tainted"] = True
+        confirmations = []
+        ctx = {"confirm": lambda tool, args, emit: confirmations.append((tool["name"], args)) or True}
+        call_spec = {"function": {"name": "computer_task", "arguments": json.dumps({
+            "steps": [{"action": "browser_snapshot"}, {"action": "browser_click_text", "text": "Publish"}]
+        })}}
+        with patch.object(server, "run_computer_task", return_value={"ok": True, "steps_completed": 2}) as run:
+            result = server.exec_tool(call_spec, ctx, lambda event: None)
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(confirmations), 1)
+        self.assertEqual(confirmations[0][0], "computer_task")
+        self.assertEqual(run.call_count, 1)
+        server.TAINT["tainted"] = False
+
     def test_gemini_thought_signature_is_preserved_across_tool_rounds(self):
         signature = {"google": {"thought_signature": "opaque-gemini-signature"}}
         GEMINI_SCRIPT.append({
