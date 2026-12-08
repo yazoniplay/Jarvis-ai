@@ -105,6 +105,31 @@ class T(unittest.TestCase):
         self.assertEqual(roles, ["system", "user", "assistant", "user"])       # multi-turn context kept
         self.assertIn("Current local time", SEEN["bodies"][-1]["messages"][0]["content"])
 
+    def test_explicit_action_detection_distinguishes_commands_from_questions(self):
+        self.assertTrue(server.is_explicit_action_request("can you open youtube and search for minecraft"))
+        self.assertTrue(server.is_explicit_action_request("open notepad and make a game"))
+        self.assertFalse(server.is_explicit_action_request("what apps can you open?"))
+        self.assertFalse(server.is_explicit_action_request("hello"))
+
+    def test_explicit_desktop_request_forces_gemini_tool_call(self):
+        server.HIST.append({"role": "user", "content": "can you open youtube and search for minecraft"})
+        GEMINI_SCRIPT.append({"tools": [("computer_task", {"steps": [{"action": "browser_open", "url": "https://www.youtube.com/results?search_query=minecraft"}]})]})
+        GEMINI_SCRIPT.append({"content": "The browser task is ready for approval."})
+        with patch.object(server, "exec_tool", return_value={"ok": True, "steps_completed": 1}) as execute:
+            server.gemini_task_turn("can you open youtube and search for minecraft", lambda event: None, {})
+        self.assertEqual(SEEN["gemini_bodies"][0]["tool_choice"], "required")
+        self.assertEqual(execute.call_args.args[0]["function"]["name"], "computer_task")
+
+    def test_explicit_action_engine_failure_is_not_hidden_by_groq(self):
+        events = []
+        with patch.object(server, "gemini_task_turn", side_effect=RuntimeError("Gemini HTTP 404: model not found")), \\
+             patch.object(server, "groq_stream") as chat:
+            server.run_turn("open youtube and search for minecraft", events.append, {})
+        chat.assert_not_called()
+        answer = "".join(event.get("v", "") for event in events if event.get("t") == "text")
+        self.assertIn("Gemini task engine failed", answer)
+        self.assertIn("model not found", answer)
+
     def test_remember_persists_and_is_used(self):
         GEMINI_SCRIPT.append({"tools": [("remember", {"text": "User prefers tea", "category": "preference"})]})
         GEMINI_SCRIPT.append({"content": "Memory saved."})
