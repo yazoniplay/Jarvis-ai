@@ -289,7 +289,7 @@ _TASK_ACTION_RE = re.compile(
     r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:open|launch|start|close|quit|switch|click|press|type|enter|"
     r"search|browse|navigate|go|visit|play|upload|download|install|uninstall|"
-    r"move|copy|delete|send|post|schedule|run|execute|control|fill|submit|create|generate|build|design)\b",
+    r"move|copy|delete|send|post|schedule|run|execute|control|fill|submit|create|generate|build|design|make)\b",
     re.I,
 )
 
