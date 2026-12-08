@@ -22,9 +22,23 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("JARVIS_DATA") or os.path.join(ROOT, "data")
 
 
+TASK_TIME_LIMIT_SECONDS = 120
+
+
 def _windows_only():
     if os.name != "nt":
         raise RuntimeError("Desktop automation is available on Windows only.")
+
+
+def desktop_input():
+    """Load pyautogui with the emergency stop on: slamming the mouse into a screen corner aborts input."""
+    try:
+        import pyautogui
+    except ImportError as exc:
+        raise RuntimeError("Install desktop dependencies with: python -m pip install -r requirements.txt") from exc
+    pyautogui.FAILSAFE = True
+    pyautogui.PAUSE = max(0.1, float(pyautogui.PAUSE or 0))
+    return pyautogui
 
 
 def _browser_window():
@@ -108,8 +122,7 @@ def browser_action(action, args):
         return {"ok": True}
 
     if action == "back":
-        import pyautogui
-        pyautogui.hotkey("alt", "left")
+        desktop_input().hotkey("alt", "left")
         return {"ok": True}
 
     if action == "press":
@@ -149,7 +162,7 @@ def browser_action(action, args):
             edit.set_edit_text(value)
         except Exception:
             edit.click_input()
-            import pyautogui
+            pyautogui = desktop_input()
             pyautogui.hotkey("ctrl", "a")
             pyautogui.write(value, interval=0.01)
         return {"ok": True, "browser_window": title}
@@ -157,7 +170,7 @@ def browser_action(action, args):
     if action == "upload":
         path = check_upload_path(args.get("path"), ROOT, DATA_DIR)
         from pywinauto import Desktop
-        import pyautogui
+        pyautogui = desktop_input()
         pyautogui.sleep(0.4)
         dialogs = Desktop(backend="uia").windows()
         dialog = next((w for w in dialogs if w.is_visible() and
@@ -319,10 +332,7 @@ def launch_explicit_path(path):
 
 def desktop_action(action, args):
     _windows_only()
-    try:
-        import pyautogui
-    except ImportError as exc:
-        raise RuntimeError("Install desktop dependencies with: pip install -r requirements.txt") from exc
+    pyautogui = desktop_input()
 
     if action == "launch_app":
         name = str(args.get("name", "")).strip()
@@ -413,17 +423,26 @@ def desktop_action(action, args):
     raise ValueError("Unsupported desktop action: " + action)
 
 
-def computer_task(steps, visual_inspector=None, step_guard=None):
+def computer_task(steps, visual_inspector=None, step_guard=None, cancel=None, time_limit=TASK_TIME_LIMIT_SECONDS):
     """Run approved desktop/browser steps.
 
     visual_inspector: the server's Gemini vision adapter.
     step_guard(index, action, args): called before each step; raise to stop the task at that step.
+    cancel: threading.Event; when set, the task stops before its next step.
+    time_limit: seconds after which the task stops before its next step.
     """
     _windows_only()
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise ValueError("A task must contain between 1 and 20 steps.")
     results = []
+    deadline = time.monotonic() + time_limit
     for index, step in enumerate(steps, 1):
+        if cancel is not None and cancel.is_set():
+            return {"ok": False, "cancelled": True, "steps_completed": len(results), "failed_step": index,
+                    "error": "Cancelled by the user before this step.", "results": results}
+        if time.monotonic() > deadline:
+            return {"ok": False, "timed_out": True, "steps_completed": len(results), "failed_step": index,
+                    "error": f"Stopped: the task passed its {time_limit}-second limit.", "results": results}
         if not isinstance(step, dict):
             return {"ok": False, "steps_completed": len(results), "failed_step": index,
                     "error": "Each step must be an object.", "results": results}

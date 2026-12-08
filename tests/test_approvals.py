@@ -140,7 +140,7 @@ class TaintTests(unittest.TestCase):
     def run_guarded_task(self, steps, approve):
         asked = []
 
-        def fake_run(steps_arg, visual_inspector=None, step_guard=None):
+        def fake_run(steps_arg, visual_inspector=None, step_guard=None, **kwargs):
             for index, step in enumerate(steps_arg, 1):
                 step_guard(index, step["action"], {k: v for k, v in step.items() if k != "action"})
             return {"ok": True}
@@ -169,7 +169,7 @@ class TaintTests(unittest.TestCase):
             self.run_guarded_task_raise(steps)
 
     def run_guarded_task_raise(self, steps):
-        def fake_run(steps_arg, visual_inspector=None, step_guard=None):
+        def fake_run(steps_arg, visual_inspector=None, step_guard=None, **kwargs):
             for index, step in enumerate(steps_arg, 1):
                 step_guard(index, step["action"], {k: v for k, v in step.items() if k != "action"})
         with patch.object(server, "run_computer_task", side_effect=fake_run):

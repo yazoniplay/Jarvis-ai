@@ -154,7 +154,7 @@ async function send(text){
   refresh();if(autoMode&&state==="IDLE")setTimeout(startListen,400);
 }
 $("txt").addEventListener("keydown",e=>{if(e.key==="Enter"){const v=$("txt").value;$("txt").value="";send(v)}});
-$("stop").onclick=()=>{ctl?.abort();stopSpeech();api("/api/stop",{method:"POST",body:{}}).catch(()=>{});if(state==="SPEAKING")go("INTERRUPTED");go("IDLE")};
+$("stop").onclick=()=>{ctl?.abort();stopSpeech();api("/api/cancel",{method:"POST",body:{}}).catch(()=>{});api("/api/stop",{method:"POST",body:{}}).catch(()=>{});if(state==="SPEAKING")go("INTERRUPTED");go("IDLE")};
 
 // ---- speech recognition (Web Speech API; Chrome/Edge) ----
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null,heard="";
