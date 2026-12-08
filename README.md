@@ -47,6 +47,12 @@ Example: "Open Teams, inspect the window, and prepare a message to Alex saying I
 
 For an upload, provide the exact local file path and the title/description. JARVIS should inspect the page and ask for approval before the upload/publishing task.
 
+### PowerPoint presentations
+
+- Create editable `.pptx` slide decks with a designed cover, consistent typography, navy/teal styling and structured content slides.
+- JARVIS saves presentations in the user's Documents folder (or the first configured allowed folder if Documents is unavailable).
+- Each deck is reopened and checked for the expected slide count before JARVIS reports success.
+
 ### Web search
 
 - `tavily_search` searches the live web and returns an answer plus source URLs and snippets.
