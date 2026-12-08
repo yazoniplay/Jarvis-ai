@@ -9,6 +9,7 @@ can be opened from a phone on the same network.
 import base64, collections, hmac, io, json, os, platform, queue, re, secrets, shutil, socket, subprocess
 import sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 from agent_integrations import computer_task as run_computer_task, tavily_search as run_tavily_search, github_action as run_github_action, discover_windows_apps, launch_windows_app
+from safety import RateLimiter, redact, rotate_token
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,8 +39,16 @@ FISH_BASE = lambda: env("FISH_BASE", "https://api.fish.audio/v1")
 PC_AUDIO = lambda: env("JARVIS_PC_AUDIO", "1") != "0"
 
 
+DEFAULT_HOST = "127.0.0.1"
+SECRET_ENV_NAMES = ("GROQ_API_KEY", "GROQ_API_KEY_2", "GROQ_API_KEY_3", "GROQ_API_KEY_4", "GROQ_API_KEY_5",
+                    "GEMINI_API_KEY", "FISH_AUDIO_API_KEY", "TAVILY_API_KEY", "GITHUB_TOKEN")
+
+
 def log(*a):
-    print(datetime.now().strftime("%H:%M:%S"), *a, flush=True)  # never log secrets
+    """Timestamped log line. Credentials and the access token are redacted before printing."""
+    secrets_seen = [env(k) for k in SECRET_ENV_NAMES] + [globals().get("TOKEN", "")]
+    text = " ".join(str(x) for x in a)
+    print(datetime.now().strftime("%H:%M:%S"), redact(text, secrets_seen), flush=True)
 
 
 # ---------------------------------------------------------------- storage
@@ -813,14 +822,9 @@ def scheduler_loop():
 
 
 # ---------------------------------------------------------------- HTTP
-_rate = collections.deque()
-
-
-def rate_ok(limit=40, window=60):
-    now = time.time()
-    while _rate and now - _rate[0] > window: _rate.popleft()
-    if len(_rate) >= limit: return False
-    _rate.append(now); return True
+CHAT_RATE = RateLimiter(20)      # chat turns per minute
+CONFIRM_RATE = RateLimiter(10)   # approval answers per minute
+TTS_RATE = RateLimiter(120)      # voice clips per minute
 
 
 _status_cache = {"t": 0, "v": None}
@@ -909,10 +913,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/tts":
             text = str(b.get("text", "")).strip()
             if not text: return self._send(400, {"error": "No text"})
-            if not rate_ok(120): return self._send(429, {"error": "Rate limit"})
+            if not TTS_RATE.allow(): return self._send(429, {"error": "Rate limit"})
             try: return self._send(200, fish_tts(text), "audio/mpeg")
             except Exception as e: return self._send(502, {"error": str(e)})
         if self.path == "/api/confirm":
+            if not CONFIRM_RATE.allow(): return self._send(429, {"error": "Too many approval answers; slow down."})
             p = PENDING.get(str(b.get("id")))
             if not p: return self._send(404, {"error": "No such pending action"})
             p["ok"] = bool(b.get("approve")); p["ev"].set(); return self._send(200, {"ok": True})
@@ -926,7 +931,7 @@ class Handler(BaseHTTPRequestHandler):
     def chat(self, b):
         text = str(b.get("text", "")).strip()[:4000]
         if not text: return self._send(400, {"error": "No text"})
-        if not rate_ok(): return self._send(429, {"error": "Too many requests; slow down."})
+        if not CHAT_RATE.allow(): return self._send(429, {"error": "Too many requests; slow down."})
         self.send_response(200); self.send_header("Content-Type", "application/x-ndjson"); self.send_header("Cache-Control", "no-store"); self.end_headers()
 
         def emit(ev):
@@ -950,18 +955,26 @@ def lan_ip():
         return "YOUR-PC-IP"
 
 
-def make_server(host="127.0.0.1", port=3000):
+def make_server(host=DEFAULT_HOST, port=3000):
     srv = ThreadingHTTPServer((host, port), Handler); srv.daemon_threads = True; return srv
 
 
 def main():
-    host, port = env("JARVIS_HOST", "127.0.0.1"), int(env("PORT", "3000"))
+    global TOKEN
+    if "--rotate-token" in sys.argv:
+        TOKEN = rotate_token(TOKEN_FILE)
+        print("New access token written to data/token.txt. Previous links no longer work.", flush=True)
+    host, port = env("JARVIS_HOST", DEFAULT_HOST).strip() or DEFAULT_HOST, int(env("PORT", "3000"))
     threading.Thread(target=scheduler_loop, daemon=True).start()
     srv = make_server(host, port)
     log(f"JARVIS {VERSION} online")
-    log(f"Open on this computer:  http://127.0.0.1:{port}/?t={TOKEN}")
-    if host != "127.0.0.1":
-        log(f"Open on your phone (same Wi-Fi):  http://{lan_ip()}:{port}/?t={TOKEN}")
+    # The access link is printed deliberately (it is the only way to open the UI), so it bypasses redaction.
+    print(f"Open on this computer:  http://127.0.0.1:{port}/?t={TOKEN}", flush=True)
+    if host != DEFAULT_HOST:
+        print("", flush=True)
+        log("WARNING: JARVIS is reachable from your network. Anyone with the link below can control this PC.")
+        print(f"Open on your phone (same Wi-Fi):  http://{lan_ip()}:{port}/?t={TOKEN}", flush=True)
+        log("Stop the server (Ctrl+C) when you no longer need phone access. Use --rotate-token to invalidate links.")
     else:
         log("Phone access is off. Set JARVIS_HOST=0.0.0.0 in .env to allow it on your home network.")
     log("Keep this window open: schedules and alarms run from here.")

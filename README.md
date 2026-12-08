@@ -20,6 +20,12 @@ Your Gemini, Fish Audio, Tavily and GitHub credentials stay in the local `.env` 
 
 Browser automation opens pages in your Windows default browser, reusing your existing profile, cookies and sign-ins. It does not create a separate Playwright browser profile.
 
+### Network access and the access token
+
+- By default JARVIS listens on `127.0.0.1` only, so just this computer can reach it.
+- Phone access is opt-in: set `JARVIS_HOST=0.0.0.0` in `.env`. The server then prints a warning at startup. Anyone with the token link can control your PC.
+- The token lives in `data/token.txt`. To invalidate every existing link, stop the server and run `python server.py --rotate-token`, then open the new link.
+
 ## What JARVIS can do
 
 ### Windows desktop
