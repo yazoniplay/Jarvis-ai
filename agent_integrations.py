@@ -19,6 +19,7 @@ import webbrowser
 
 from safety import check_upload_path, looks_like_path
 from focus import FocusRefused
+import browser_profile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("JARVIS_DATA") or os.path.join(ROOT, "data")
@@ -139,6 +140,12 @@ def browser_action(action, args):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValueError("Only http:// and https:// URLs can be opened.")
+        profile = os.environ.get("JARVIS_BROWSER_PROFILE", "").strip()
+        if profile:
+            browser_profile.open_with_profile(url, profile)
+            time.sleep(1.5)
+            return {"ok": True, "browser": "Chrome profile " + profile, "url": url,
+                    "note": "Opened in the dedicated JARVIS browser profile."}
         opened = webbrowser.open(url, new=2, autoraise=True)
         if not opened:
             os.startfile(url)

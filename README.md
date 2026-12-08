@@ -97,6 +97,13 @@ Every upload needs one approval. The dialog shows the full file path, title, des
 
 Limits: Studio's labels are matched by visible text, so a label change or a non-English interface breaks the flow at that step, and the upload stops there. Approval is a click in the JARVIS window, not a voice command. After a failure, check YouTube Studio before retrying, since the video may already be saved.
 
+## Browser profile and focus
+
+- **Default:** browser steps use the browser window you already have open, with all its sign-ins.
+- **Dedicated profile (recommended for automation):** set `JARVIS_BROWSER_PROFILE` in `.env` to the name of a Chrome profile you create for JARVIS (open Chrome, choose your profile icon, *Add*, and sign in only to the accounts JARVIS needs). Links then open in that profile only. If Chrome cannot be found, opening fails with a message; JARVIS does not fall back to your default profile.
+- **Focus check:** before any click, keystroke or scroll, JARVIS confirms that the window in front is the one the plan started in. Browser input also needs a browser in front. If focus moves to a different app, the plan stops and nothing else is sent. Windows the plan opens itself (a browser link, an app launch) become the plan's window.
+- **Limit:** the focus check runs on Windows only and has not been run against a live desktop yet.
+
 ## Approval model
 
 JARVIS builds a complete `computer_task` plan and asks "Should I execute?" once before running its steps. GitHub writes also require approval. Read-only web search and repository reads do not. If a task changes materially, JARVIS should present the revised plan for approval.
