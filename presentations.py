@@ -108,13 +108,12 @@ def create_presentation(args, output_dir):
             frame.margin_right = Inches(0.08)
             for i, bullet in enumerate(item["bullets"]):
                 paragraph = frame.paragraphs[0] if i == 0 else frame.add_paragraph()
-                paragraph.text = bullet
+                paragraph.text = "• " + bullet
                 paragraph.level = 0
                 paragraph.font.name = "Aptos"
                 paragraph.font.size = Pt(21)
                 paragraph.font.color.rgb = INK
                 paragraph.space_after = Pt(18)
-                paragraph.bullet = True
         footer = slide.shapes.add_shape(1, Inches(0.85), Inches(7.08), Inches(11.65), Inches(0.015))
         footer.fill.solid()
         footer.fill.fore_color.rgb = PALE
