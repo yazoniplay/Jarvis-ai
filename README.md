@@ -8,7 +8,7 @@ Your Gemini, Fish Audio, Tavily and GitHub credentials stay in the local `.env` 
 
 1. Install Python 3.11 or newer and Google Chrome.
 2. Copy `.env.example` to `.env`.
-3. Add your Google AI Studio key as `GEMINI_API_KEY`. Gemini handles normal conversation, task planning, desktop/browser execution and visual inspection. Add your Fish Audio credentials, `TAVILY_API_KEY` for web search and `GITHUB_TOKEN` for GitHub operations.
+3. Add your keys to `.env` (see the key list under "Model routing" below). `GEMINI_API_KEY` is required. Add your Fish Audio credentials, `TAVILY_API_KEY` for web search and `GITHUB_TOKEN` for GitHub operations.
 4. Open Command Prompt in this folder and install dependencies:
 
    ```bat
@@ -62,9 +62,18 @@ For a fine-grained GitHub PAT, grant access only to the repositories you intend 
 
 ## Model routing
 
-- Gemini 3.5 Flash-Lite handles all normal conversation, tool selection, task planning, multi-step desktop/browser execution, conversation summarization and screenshot interpretation. Configure only `GEMINI_API_KEY`; the model defaults to `gemini-3.5-flash-lite` and can be changed with `GEMINI_MODEL`.
-- There is no Groq dependency, Groq key rotation, or Groq cooldown path in the runtime.
-- Gemini uses Google's OpenAI-compatible Chat Completions endpoint. A single Gemini agent decides whether a message needs a tool; greetings and ordinary conversation are answered without invoking tools.
+Keys in `.env`:
+
+| Variable | Required | Used for |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | yes | Tool planning and execution, desktop screenshots, conversation summaries, chat if no Groq key is set |
+| `GROQ_API_KEY` (and optional `GROQ_API_KEY_2`–`_5`) | no | Chat replies. Set one and Groq writes the replies |
+| `FISH_AUDIO_API_KEY`, `FISH_AUDIO_VOICE_MODEL_ID` | for voice | Text-to-speech |
+| `TAVILY_API_KEY` | for web search | `tavily_search` |
+| `GITHUB_TOKEN` | for GitHub | `github_read`, `github_write` |
+
+- **Chat provider rule:** if any Groq key is set, Groq writes chat replies (streamed). Otherwise Gemini writes them, in one piece. If every Groq key is rate-limited, that one reply falls back to Gemini.
+- `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`.
 - Visual inspection captures the current Windows desktop, scales the image down, and sends it to Gemini. Screen contents are treated as untrusted data, not instructions.
 
 ## Approval model

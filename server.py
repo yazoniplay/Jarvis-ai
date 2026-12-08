@@ -394,9 +394,22 @@ def exec_tool(c, ctx, emit):
         return {"error": "Cancelled by the user."}
     ctx["emit"] = emit
     try:
-        return t["fn"](args, ctx)
+        result = t["fn"](args, ctx)
     except Exception as e:
-        return {"error": str(e)}
+        result = {"error": str(e)}
+    record_action(ctx, t["name"], result)
+    return result
+
+
+def record_action(ctx, name, result):
+    """Remember what ran and whether it worked. Arguments are never recorded, so the log holds no secrets."""
+    failed = isinstance(result, dict) and (result.get("ok") is False or "error" in result)
+    if not failed:
+        entry = f"{name}: ok"
+    else:
+        reason = (result.get("error") or result.get("note") or "failed") if isinstance(result, dict) else "failed"
+        entry = f"{name}: failed ({redact(str(reason))[:160]})"
+    ctx.setdefault("actions", []).append(entry)
 
 
 def describe_action(t, args):
@@ -699,6 +712,30 @@ def ctx_msgs():
     return m
 
 
+def chat_provider():
+    """Which model writes ordinary chat replies. One rule: Groq when any Groq key is set, otherwise Gemini."""
+    if _groq_keys():
+        return "groq"
+    if env("GEMINI_API_KEY").strip():
+        return "gemini"
+    return None
+
+
+def gemini_chat(messages, on_text, temperature):
+    """Chat reply from Gemini. The reply arrives in one piece, so it is passed on word by word."""
+    body = {"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"), "temperature": temperature,
+            "max_tokens": 2048, "stream": False, "messages": messages}
+    with gemini_request(body, 90) as response:
+        payload = json.loads(response.read())
+    answer = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
+    if isinstance(answer, list):
+        answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
+    answer = str(answer or "")
+    for piece in re.findall(r"\S+\s*", answer):
+        on_text(piece)
+    return {"content": answer}
+
+
 def groq_stream(q, on_text, task_context=""):
     s = get_settings()
     system = system_prompt(q)
@@ -707,6 +744,8 @@ def groq_stream(q, on_text, task_context=""):
     if task_context:
         system += "\n\nGEMINI TASK EXECUTION RESULTS (verified tool outputs; use these to answer the user accurately):\n" + task_context[:16000]
     messages = [{"role": "system", "content": system}] + ctx_msgs()
+    if chat_provider() != "groq":
+        return gemini_chat(messages, on_text, s["temperature"])
     try:
         resp = groq_request({"model": s["model"], "temperature": s["temperature"], "stream": True,
                              "messages": messages})
@@ -716,18 +755,7 @@ def groq_stream(q, on_text, task_context=""):
         if "HTTP 429" not in str(exc) or not env("GEMINI_API_KEY").strip():
             raise
         log("Groq rate-limited; using Gemini chat fallback.")
-        body = {"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-                "temperature": s["temperature"], "max_tokens": 2048, "stream": False,
-                "messages": messages}
-        with gemini_request(body, 90) as fallback:
-            payload = json.loads(fallback.read())
-        answer = payload.get("choices", [{}])[0].get("message", {}).get("content", "")
-        if isinstance(answer, list):
-            answer = "".join(part.get("text", "") for part in answer if isinstance(part, dict))
-        answer = str(answer or "")
-        for piece in re.findall(r"\S+\s*", answer):
-            on_text(piece)
-        return {"content": answer}
+        return gemini_chat(messages, on_text, s["temperature"])
     content = []
     with resp:
         for raw in resp:
@@ -748,9 +776,18 @@ def groq_stream(q, on_text, task_context=""):
     return {"content": "".join(content)}
 
 
+def _log_actions(ctx):
+    """Store this turn's tool outcomes in history so later turns can refer to what was actually done."""
+    actions = ctx.get("actions") or []
+    if actions:
+        HIST.append({"role": "assistant", "content": "[Action log] " + "; ".join(actions)[:800]})
+    ctx["actions"] = []
+
+
 def run_turn(text, emit, ctx):
     with TURN_LOCK:
         CANCEL.clear()  # a Stop only applies to the turn that was running when it was pressed
+        ctx["actions"] = []
         HIST.append({"role": "user", "content": text})
         try:
             emit({"t": "state", "v": "THINKING"})
@@ -760,7 +797,7 @@ def run_turn(text, emit, ctx):
                 task_context = gemini_task_turn(text, emit, ctx)
             except Cancelled:
                 emit({"t": "text", "v": "Stopped."}); emit({"t": "end"})
-                HIST.append({"role": "assistant", "content": "Stopped by the user."})
+                _log_actions(ctx); HIST.append({"role": "assistant", "content": "Stopped by the user."})
                 return
             except Exception as exc:
                 if explicit_action:
@@ -768,16 +805,18 @@ def run_turn(text, emit, ctx):
                     answer = "I couldn't execute that request because the Gemini task engine failed: " + str(exc)[:450]
                     emit({"t": "text", "v": answer})
                     emit({"t": "end"})
+                    _log_actions(ctx)
                     HIST.append({"role": "assistant", "content": answer})
                     return
                 # Ordinary conversation remains available if Gemini is unconfigured or unavailable.
                 task_context = json.dumps({"task_execution_unavailable": str(exc)[:500]})
+            _log_actions(ctx)
             emit({"t": "state", "v": "THINKING"})
             try:
                 m = groq_stream(text, lambda chunk: emit({"t": "text", "v": chunk}), task_context)
             except Cancelled:
                 emit({"t": "text", "v": "Stopped."}); emit({"t": "end"})
-                HIST.append({"role": "assistant", "content": "Stopped by the user."})
+                _log_actions(ctx); HIST.append({"role": "assistant", "content": "Stopped by the user."})
                 return
             emit({"t": "end"})
             HIST.append({"role": "assistant", "content": m["content"] or None})
@@ -788,8 +827,18 @@ def run_turn(text, emit, ctx):
 _compacting = threading.Lock()
 
 
+def summarise(messages):
+    """Summarise through the active chat provider, with that provider's own model."""
+    if chat_provider() == "groq":
+        with groq_request({"model": get_settings()["model"], "temperature": 0.2, "messages": messages}, 45) as r:
+            return json.loads(r.read())["choices"][0]["message"]["content"]
+    with gemini_request({"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"), "temperature": 0.2,
+                         "messages": messages}, 45) as r:
+        return json.loads(r.read())["choices"][0]["message"]["content"]
+
+
 def compact():
-    if len(HIST) < 50 or not _groq_keys() or not _compacting.acquire(blocking=False):
+    if len(HIST) < 50 or not chat_provider() or not _compacting.acquire(blocking=False):
         return
     try:
         cut = len(HIST) - 16
@@ -799,11 +848,10 @@ def compact():
             return
         old = "\n".join(f"{'User' if m['role'] == 'user' else 'JARVIS'}: {m['content']}" for m in HIST[:cut]
                         if m["role"] == "user" or (m["role"] == "assistant" and m.get("content")))[-12000:]
-        body = {"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"), "temperature": 0.2, "messages": [
+        messages = [
             {"role": "system", "content": "You compress conversations into concise factual notes. Keep durable facts, decisions, open tasks and the user's goals. Max 250 words."},
-            {"role": "user", "content": f"Existing summary:\n{jload('summary.json', '') or '(none)'}\n\nNew conversation to merge in:\n{old}"}]}
-        with groq_request(body, 45) as r:
-            t = json.loads(r.read())["choices"][0]["message"]["content"]
+            {"role": "user", "content": f"Existing summary:\n{jload('summary.json', '') or '(none)'}\n\nNew conversation to merge in:\n{old}"}]
+        t = summarise(messages)
         if t:
             with TURN_LOCK:
                 jsave("summary.json", t)

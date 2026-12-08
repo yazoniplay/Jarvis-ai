@@ -7,6 +7,7 @@ read only from the local process environment / .env loaded by server.py.
 import base64
 import difflib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -136,7 +137,7 @@ def browser_action(action, args):
 
     if action == "snapshot":
         visible = [{"role": item["type"], "text": item["text"]} for item in controls]
-        return {"browser_window": title, "text": "\\n".join(
+        return {"browser_window": title, "text": "\n".join(
                     f'{item["role"]}: {item["text"]}' for item in visible if item["text"])[:14000],
                 "interactive_elements": visible[:160],
                 "note": "This is the user's normal browser session, not a separate automation profile."}
@@ -330,40 +331,97 @@ def launch_explicit_path(path):
     return {"ok": True, "launch_method": "explicit_path", "path": expanded}
 
 
+logger = logging.getLogger("jarvis")
+
+
+def _inspect_control(control):
+    """Describe one accessible control, or None when it has no label or no usable on-screen rectangle."""
+    try:
+        label = (control.window_text() or "").strip()
+        if not label:
+            return None
+        rect = control.rectangle()
+        if rect.right <= rect.left or rect.bottom <= rect.top:
+            return None
+        kind = str(getattr(control.element_info, "control_type", "") or "")
+    except Exception as exc:
+        logger.warning("inspect: skipped a control that could not be read: %s", type(exc).__name__)
+        return None
+    return {"type": kind, "text": label[:180],
+            "rect": {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom},
+            "center": {"x": (rect.left + rect.right) // 2, "y": (rect.top + rect.bottom) // 2}}
+
+
+def inspect_windows():
+    """List visible windows with labelled controls and their click centres (UI Automation via pywinauto)."""
+    try:
+        from pywinauto import Desktop
+    except ImportError:
+        return {"error": "Install pywinauto with pip install -r requirements.txt."}
+    windows = []
+    for win in Desktop(backend="uia").windows():
+        try:
+            if not win.is_visible():
+                continue
+            title = (win.window_text() or "").strip()
+            if not title:
+                continue
+            descendants = win.descendants()[:100]
+        except Exception as exc:
+            logger.warning("inspect: skipped a window that could not be read: %s", type(exc).__name__)
+            continue
+        controls = []
+        for control in descendants:
+            described = _inspect_control(control)
+            if described:
+                controls.append(described)
+            if len(controls) >= 60:
+                break
+        windows.append({"title": title[:180], "controls": controls})
+    return {"windows": windows[:25]}
+
+
+def click_control(args):
+    """Click the first visible, enabled control whose label contains the text (optionally within one window)."""
+    from pywinauto import Desktop
+    window_name = str(args.get("window", "")).strip().lower()
+    control_name = str(args.get("control_text", "")).strip().lower()
+    if not control_name:
+        raise ValueError("Provide control_text.")
+    for win in Desktop(backend="uia").windows():
+        title = win.window_text()
+        if window_name and window_name not in title.lower():
+            continue
+        for control in win.descendants():
+            try:
+                label = (control.window_text() or "").strip()
+                if label and control_name in label.lower() and control.is_visible() and control.is_enabled():
+                    control.click_input()
+                    return {"ok": True, "window": title, "control": label}
+            except Exception as exc:
+                logger.warning("click_control: skipped a control: %s", type(exc).__name__)
+                continue
+    raise RuntimeError("Could not find a visible enabled control matching: " + control_name)
+
+
 def desktop_action(action, args):
     _windows_only()
-    pyautogui = desktop_input()
-
     if action == "launch_app":
         name = str(args.get("name", "")).strip()
         if looks_like_path(name):
             return launch_explicit_path(name)
         return launch_windows_app(name)
+    if action == "inspect":
+        return inspect_windows()
+    if action == "click_control":
+        return click_control(args)
+    pyautogui = desktop_input()
     if action == "click":
         x, y = int(args["x"]), int(args["y"])
         if not (0 <= x <= pyautogui.size().width and 0 <= y <= pyautogui.size().height):
             raise ValueError("Click coordinates are outside the current screen.")
         pyautogui.click(x, y)
         return {"ok": True, "x": x, "y": y}
-    if action == "click_control":
-        from pywinauto import Desktop
-        window_name = str(args.get("window", "")).strip().lower()
-        control_name = str(args.get("control_text", "")).strip().lower()
-        if not control_name:
-            raise ValueError("Provide control_text.")
-        for win in Desktop(backend="uia").windows():
-            title = win.window_text()
-            if window_name and window_name not in title.lower():
-                continue
-            for control in win.descendants():
-                try:
-                    label = (control.window_text() or "").strip()
-                    if label and control_name in label.lower() and control.is_visible() and control.is_enabled():
-                        control.click_input()
-                        return {"ok": True, "window": title, "control": label}
-                except Exception:
-                    continue
-        raise RuntimeError("Could not find a visible enabled control matching: " + control_name)
     if action == "type":
         value = str(args.get("text", ""))[:5000]
         try:
@@ -395,31 +453,6 @@ def desktop_action(action, args):
         amount = max(-2000, min(2000, int(args.get("amount", 500))))
         pyautogui.scroll(amount)
         return {"ok": True}
-    if action == "inspect":
-        try:
-            from pywinauto import Desktop
-            windows = []
-            for win in Desktop(backend="uia").windows():
-                if not win.is_visible():
-                    continue
-                title = win.window_text()
-                if not title:
-                    continue
-                controls = []
-                try:
-                    for c in win.descendants()[:100]:
-                        label = (c.window_text() or "").strip()
-                        if label:
-                            rect = c.rectangle()
-                        controls.append({"type": c.element_info.control_type, "text": label[:180],
-                                         "rect": {"left": rect.left, "top": rect.top, "right": rect.right, "bottom": rect.bottom},
-                                         "center": {"x": (rect.left + rect.right) // 2, "y": (rect.top + rect.bottom) // 2}})
-                except Exception:
-                    pass
-                windows.append({"title": title[:180], "controls": controls[:60]})
-            return {"windows": windows[:25]}
-        except ImportError:
-            return {"error": "Install pywinauto with pip install -r requirements.txt."}
     raise ValueError("Unsupported desktop action: " + action)
 
 
