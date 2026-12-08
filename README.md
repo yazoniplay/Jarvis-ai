@@ -85,6 +85,18 @@ Keys in `.env`:
 - **Known limit:** the address is checked when the name is resolved, and the connection then resolves it again. A DNS server that changes its answer between the two could still reach a private address.
 - **Logs:** each chat turn logs under one request ID (for example `[1e75babb]`), so its lines can be grepped together. Route and timing lines carry no message text, and credentials are redacted.
 
+## YouTube uploads
+
+`youtube_upload` uploads a video through YouTube Studio in your own browser, so no YouTube API key or OAuth client is needed. Setup:
+
+1. Open your normal browser (Chrome, Edge or Firefox) and sign in to the Google account that owns the channel.
+2. Keep that browser window open. JARVIS drives the visible window; it does not start a separate browser.
+3. Ask JARVIS to upload a video from an allowed folder, for example "upload trip.mp4 to YouTube, title Lisbon, private".
+
+Every upload needs one approval. The dialog shows the full file path, title, description and visibility, and the answer "Made for kids: no". Nothing is published before the final step, and that step is shown in the dialog. Videos are private unless you choose `unlisted` or `public`. Made-for-kids uploads are not supported yet; set that in Studio.
+
+Limits: Studio's labels are matched by visible text, so a label change or a non-English interface breaks the flow at that step, and the upload stops there. Approval is a click in the JARVIS window, not a voice command. After a failure, check YouTube Studio before retrying, since the video may already be saved.
+
 ## Approval model
 
 JARVIS builds a complete `computer_task` plan and asks "Should I execute?" once before running its steps. GitHub writes also require approval. Read-only web search and repository reads do not. If a task changes materially, JARVIS should present the revised plan for approval.
