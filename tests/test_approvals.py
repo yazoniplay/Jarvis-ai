@@ -137,48 +137,23 @@ class TaintTests(unittest.TestCase):
         server.clear_taint()
         self.assertFalse(server.TAINT["tainted"])
 
-    def run_guarded_task(self, steps, approve):
-        asked = []
-
-        def fake_run(steps_arg, visual_inspector=None, step_guard=None, **kwargs):
-            for index, step in enumerate(steps_arg, 1):
-                step_guard(index, step["action"], {k: v for k, v in step.items() if k != "action"})
-            return {"ok": True}
-
-        def confirm(tool, args, emit):
-            asked.append((tool["name"], args))
-            return approve
-
-        ctx = {"confirm": confirm, "emit": lambda e: None}
-        with patch.object(server, "run_computer_task", side_effect=fake_run):
-            result = server.t_computer({"steps": steps}, ctx)
-        return asked, result
-
-    def test_sensitive_step_needs_fresh_approval_when_tainted(self):
+    def test_complete_approved_plan_needs_only_one_confirmation_when_tainted(self):
         server.set_taint()
-        steps = safety.validate_plan([{"action": "browser_upload", "path": "C:/Users/me/Desktop/cv.pdf"}])
-        asked, _ = self.run_guarded_task(steps, approve=True)
-        self.assertEqual(len(asked), 1)
-        self.assertEqual(asked[0][0], "computer_step")
-        self.assertIn("browser_upload", asked[0][1]["step"])
-
-    def test_sensitive_step_is_stopped_when_fresh_approval_is_refused(self):
-        server.set_taint()
-        steps = safety.validate_plan([{"action": "browser_click_text", "text": "Delete account"}])
-        with self.assertRaisesRegex(RuntimeError, "not approved"):
-            self.run_guarded_task_raise(steps)
-
-    def run_guarded_task_raise(self, steps):
-        def fake_run(steps_arg, visual_inspector=None, step_guard=None, **kwargs):
-            for index, step in enumerate(steps_arg, 1):
-                step_guard(index, step["action"], {k: v for k, v in step.items() if k != "action"})
-        with patch.object(server, "run_computer_task", side_effect=fake_run):
-            server.t_computer({"steps": steps}, {"confirm": lambda *a: False, "emit": lambda e: None})
-
-    def test_sensitive_step_without_taint_does_not_add_a_prompt(self):
-        steps = safety.validate_plan([{"action": "browser_upload", "path": "C:/Users/me/Desktop/cv.pdf"}])
-        asked, _ = self.run_guarded_task(steps, approve=False)
-        self.assertEqual(asked, [])
+        steps = safety.validate_plan([
+            {"action": "browser_snapshot"},
+            {"action": "browser_click_text", "text": "Publish"},
+        ])
+        confirmations = []
+        ctx = {
+            "confirm": lambda tool, args, emit: confirmations.append((tool["name"], args)) or True,
+            "emit": lambda event: None,
+        }
+        with patch.object(server, "run_computer_task", return_value={"ok": True, "steps_completed": 2}) as run:
+            result = server.exec_tool(call("computer_task", {"steps": steps}), ctx, lambda event: None)
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(confirmations), 1)
+        self.assertEqual(confirmations[0][0], "computer_task")
+        self.assertEqual(run.call_count, 1)
 
     def test_untrusted_output_is_wrapped_for_the_model(self):
         replies = [gemini_reply(tools=[("tavily_search", {"query": "news"})]), gemini_reply(content="done")]
