@@ -751,7 +751,13 @@ def gemini_task_turn(q, emit, ctx):
                 outcomes.append({"agent_summary": str(message["content"])[:3000]})
             return json.dumps(outcomes, ensure_ascii=False)[:16000] if used_tools else ""
         used_tools = True
-        assistant_message = {"role": "assistant", "content": message.get("content"), "tool_calls": []}
+        # Gemini attaches thought_signature metadata to function-call parts.
+        # The OpenAI-compatible API requires that metadata to be echoed verbatim
+        # on the next request. Keep the provider's original assistant message and
+        # raw tool_calls intact; normalize copies only for local tool execution.
+        assistant_message = dict(message)
+        assistant_message["role"] = "assistant"
+        assistant_message["tool_calls"] = calls
         normalized_calls = []
         for index, call in enumerate(calls):
             fn = call.get("function") or {}
@@ -762,7 +768,6 @@ def gemini_task_turn(q, emit, ctx):
             normalized_calls.append({"id": call_id, "type": "function",
                                      "function": {"name": str(fn.get("name") or ""),
                                                   "arguments": arguments}})
-        assistant_message["tool_calls"] = normalized_calls
         messages.append(assistant_message)
         emit({"t": "state", "v": "EXECUTING"})
         for call in normalized_calls:
