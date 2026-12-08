@@ -702,7 +702,8 @@ def gemini_task_turn(q, emit, ctx):
         raise RuntimeError("GEMINI_API_KEY is not configured.")
     messages = [{"role": "system", "content": system_prompt(q) + "\n\n"
                  "You are the JARVIS task-execution agent. Use the supplied functions only when the user explicitly requests an action that requires them. "
-                 "For YouTube video uploads, ALWAYS use youtube_upload as one complete approved action, not computer_task inspection calls. "
+                 "For YouTube video uploads, ALWAYS use youtube_upload as one complete approved action, not computer_task inspection calls. " 
+                 "If the user does not specify upload visibility, default to private; never choose public unless the user explicitly requests public. "
                  "For a Python game requested in Notepad, create and run a .py file; do not substitute HTML unless the user asks for a browser game. "
                  "Greetings, small talk, ordinary questions, thanks, acknowledgements and casual conversation must not trigger tools. "
                  "Words such as stop, cancel, don't, do not, no, or I changed my mind mean do not start the action; cancel any not-yet-started plan. "
