@@ -204,10 +204,9 @@ Rules:
 _TASK_ACTION_RE = re.compile(
     r"^\\s*(?:(?:hey\\s+)?jarvis[,! ]*)?(?:please\\s+)?"
     r"(?:(?:can|could|would)\\s+you\\s+(?:please\\s+)?)?"
-    r"(?:open|launch|start|close|quit|switch|click|press|type|write|enter|"
+    r"(?:open|launch|start|close|quit|switch|click|press|type|enter|"
     r"search|browse|navigate|go|visit|play|upload|download|install|uninstall|"
-    r"create|make|build|save|move|copy|delete|send|post|schedule|set|run|"
-    r"execute|control|fill|submit)\\b",
+    r"move|copy|delete|send|post|schedule|run|execute|control|fill|submit)\\b",
     re.I,
 )
 
