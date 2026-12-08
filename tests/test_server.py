@@ -122,8 +122,15 @@ class T(unittest.TestCase):
 
     def test_explicit_action_engine_failure_is_not_hidden_by_groq(self):
         events = []
-        with patch.object(server, "gemini_task_turn", side_effect=RuntimeError("Gemini HTTP 404: model not found")), \\
-             patch.object(server, "groq_stream") as chat:
+        with patch.object(server, "gemini_task_turn", side_effect=RuntimeError("Gemini HTTP 404: model not found")):
+            with patch.object(server, "groq_stream") as chat:
+                server.run_turn("open youtube and search for minecraft", events.append, {})
+                chat.assert_not_called()
+        answer = "".join(event.get("v", "") for event in events if event.get("t") == "text")
+        self.assertIn("Gemini task engine failed", answer)
+        self.assertIn("model not found", answer)
+
+    def test_remember_persists_and_is_used(self):
             server.run_turn("open youtube and search for minecraft", events.append, {})
         chat.assert_not_called()
         answer = "".join(event.get("v", "") for event in events if event.get("t") == "text")
