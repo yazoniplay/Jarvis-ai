@@ -131,13 +131,6 @@ class T(unittest.TestCase):
         self.assertIn("model not found", answer)
 
     def test_remember_persists_and_is_used(self):
-            server.run_turn("open youtube and search for minecraft", events.append, {})
-        chat.assert_not_called()
-        answer = "".join(event.get("v", "") for event in events if event.get("t") == "text")
-        self.assertIn("Gemini task engine failed", answer)
-        self.assertIn("model not found", answer)
-
-    def test_remember_persists_and_is_used(self):
         GEMINI_SCRIPT.append({"tools": [("remember", {"text": "User prefers tea", "category": "preference"})]})
         GEMINI_SCRIPT.append({"content": "Memory saved."})
         SCRIPT.append({"content": "Noted."})
