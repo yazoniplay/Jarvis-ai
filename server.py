@@ -8,9 +8,11 @@ can be opened from a phone on the same network.
 """
 import base64, collections, hmac, io, json, os, platform, queue, re, secrets, shutil, socket, subprocess
 import sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid, webbrowser
-from agent_integrations import computer_task as run_computer_task, tavily_search as run_tavily_search, github_action as run_github_action, discover_windows_apps, launch_windows_app
+from agent_integrations import (computer_task as run_computer_task, tavily_search as run_tavily_search,
+                                github_action as run_github_action, discover_windows_apps, launch_windows_app,
+                                launch_explicit_path, exact_app_match)
 from safety import (RateLimiter, redact, rotate_token, tainting_call, sensitive_step, wrap_untrusted,
-                    validate_plan, describe_plan, describe_step, plan_id, check_upload_path)
+                    validate_plan, describe_plan, describe_step, plan_id, check_upload_path, looks_like_path)
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,10 +126,15 @@ TOKEN = open(TOKEN_FILE).read().strip()
 TOOLS = {}
 
 
-def tool(name, desc, props=None, required=None, confirm=False, validate=None):
-    """Register a tool. validate(args) runs before any approval prompt and returns the args to execute."""
+def tool(name, desc, props=None, required=None, confirm=False, validate=None, confirm_if=None):
+    """Register a tool.
+
+    validate(args) runs before any approval prompt and returns the args to execute.
+    confirm_if(args) lets a tool require approval only for some calls (e.g. non-exact app matches).
+    """
     def deco(fn):
         TOOLS[name] = dict(name=name, description=desc, confirm=confirm, fn=fn, validate=validate,
+                           confirm_if=confirm_if,
                            parameters={"type": "object", "properties": props or {}, "required": required or []})
         return fn
     return deco
@@ -185,11 +192,28 @@ def apps():
     return []
 
 
-@tool("open_app", "Launch any installed Windows application by its displayed name. JARVIS discovers apps dynamically from Start Menu shortcuts, packaged-app registrations and Windows App Paths; there is no hardcoded allowlist. Examples include Microsoft Teams, Discord, Spotify and other installed apps.", {"name": S}, ["name"])
+def _open_app_needs_approval(args):
+    """Approval is required unless the name exactly matches an installed app. Explicit paths always need approval."""
+    name = str(args.get("name", "")).strip()
+    if looks_like_path(name) or not sys.platform.startswith("win"):
+        return True
+    try:
+        return exact_app_match(name) is None
+    except Exception:
+        return True
+
+
+@tool("open_app", "Launch an installed Windows application by its displayed name, or a file or program at an explicit path. "
+      "Apps are discovered from Start Menu shortcuts, packaged-app registrations and Windows App Paths. "
+      "Anything other than an exact installed-app name is shown for approval first. If nothing matches, nothing is launched.",
+      {"name": S}, ["name"], confirm_if=_open_app_needs_approval)
 def t_app(a, ctx):
     if not sys.platform.startswith("win"):
-        raise RuntimeError("Dynamic installed-app discovery is currently supported on Windows only.")
-    return launch_windows_app(a.get("name", ""))
+        raise RuntimeError("Installed-app launching is currently supported on Windows only.")
+    name = str(a.get("name", "")).strip()
+    if looks_like_path(name):
+        return launch_explicit_path(name)
+    return launch_windows_app(name)
 
 
 @tool("list_apps", "Discover and list installed Windows applications dynamically; this is not an allowlist.")
@@ -340,7 +364,8 @@ def exec_tool(c, ctx, emit):
             args = t["validate"](args)  # validation happens before anything is shown for approval
     except Exception as e:
         return {"error": str(e)}
-    if t["confirm"]:
+    needs_approval = t["confirm"] or bool(t["confirm_if"] and t["confirm_if"](args))
+    if needs_approval:
         # Every consequential call is approved on its own. Nothing carries over between calls or turns.
         if ctx.get("unattended"):
             return {"error": "This action needs a person to approve it, so it was not run."}

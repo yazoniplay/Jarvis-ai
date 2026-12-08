@@ -5,6 +5,7 @@ browser session, preserving its profile, cookies and sign-ins. Credentials are
 read only from the local process environment / .env loaded by server.py.
 """
 import base64
+import difflib
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from safety import check_upload_path
+from safety import check_upload_path, looks_like_path
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("JARVIS_DATA") or os.path.join(ROOT, "data")
@@ -247,14 +248,15 @@ def discover_windows_apps():
     return sorted(found.values(), key=lambda item: item["name"].casefold())
 
 
-def launch_windows_app(name):
-    """Resolve and launch an installed app by name; no app allowlist is used."""
-    _windows_only()
+def _requested_name(name):
     requested = re.sub(r"\s+", " ", str(name or "")).strip()
     if not requested or len(requested) > 180:
         raise ValueError("Provide an application name (up to 180 characters).")
+    return requested
 
-    apps = discover_windows_apps()
+
+def _ranked_matches(requested, apps):
+    """Score discovered apps against the requested name: 100 exact, 80 prefix, 60 contained."""
     normalized = requested.casefold()
     compact = re.sub(r"[^a-z0-9]", "", normalized)
     ranked = []
@@ -262,37 +264,57 @@ def launch_windows_app(name):
         label = app["name"].casefold()
         label_compact = re.sub(r"[^a-z0-9]", "", label)
         score = 0
-        if label == normalized or label_compact == compact:
+        if label == normalized or (compact and label_compact == compact):
             score = 100
-        elif label.startswith(normalized) or label_compact.startswith(compact):
+        elif label.startswith(normalized) or (compact and label_compact.startswith(compact)):
             score = 80
         elif normalized in label or (compact and compact in label_compact):
             score = 60
         if score:
             ranked.append((score, app))
-    if ranked:
-        ranked.sort(key=lambda pair: (-pair[0], pair[1]["name"].casefold()))
-        app = ranked[0][1]
-        if app["kind"] == "packaged":
-            os.startfile("shell:AppsFolder\\" + app["target"])
-        else:
-            os.startfile(app["target"])
-        return {"ok": True, "app_name": app["name"], "launch_method": app["kind"],
-                "note": "Launch request sent. Inspect visible windows to verify the app opened."}
+    ranked.sort(key=lambda pair: (-pair[0], pair[1]["name"].casefold()))
+    return ranked
 
-    # Last-resort Windows Start search handles aliases and apps not exposed by discovery.
-    try:
-        import pyautogui
-        pyautogui.press("win")
-        time.sleep(0.45)
-        pyautogui.write(requested, interval=0.035)
-        time.sleep(0.8)
-        pyautogui.press("enter")
-        time.sleep(1.5)
-        return {"request_sent": True, "app_name": requested, "launch_method": "windows_start_search",
-                "note": "Windows Start search was used because discovery returned no exact app match. Inspect visible windows to verify."}
-    except Exception as exc:
-        raise RuntimeError("Could not resolve or launch " + requested + ": " + str(exc))
+
+def exact_app_match(name):
+    """The discovered app whose name matches exactly, or None. Used to decide whether a launch needs approval."""
+    _windows_only()
+    requested = _requested_name(name)
+    ranked = _ranked_matches(requested, discover_windows_apps())
+    return ranked[0][1] if ranked and ranked[0][0] == 100 else None
+
+
+def launch_windows_app(name):
+    """Launch an installed app found by discovery. Never types into other windows.
+
+    When nothing matches, nothing is launched: the result lists the closest installed names instead.
+    """
+    _windows_only()
+    requested = _requested_name(name)
+    apps = discover_windows_apps()
+    ranked = _ranked_matches(requested, apps)
+    if not ranked:
+        names = [app["name"] for app in apps]
+        return {"ok": False, "error": "App not found: " + requested,
+                "close_matches": difflib.get_close_matches(requested, names, n=5, cutoff=0.4),
+                "note": "Nothing was launched. Ask the user which of the close matches they meant."}
+    app = ranked[0][1]
+    if app["kind"] == "packaged":
+        os.startfile("shell:AppsFolder\\" + app["target"])
+    else:
+        os.startfile(app["target"])
+    return {"ok": True, "app_name": app["name"], "launch_method": app["kind"],
+            "note": "Launch request sent. Inspect visible windows to verify the app opened."}
+
+
+def launch_explicit_path(path):
+    """Open a file or program at an explicit path. Callers must have obtained approval for that exact path."""
+    _windows_only()
+    expanded = os.path.abspath(os.path.expandvars(os.path.expanduser(str(path or "").strip())))
+    if not os.path.exists(expanded):
+        return {"ok": False, "error": "Path not found: " + expanded}
+    os.startfile(expanded)
+    return {"ok": True, "launch_method": "explicit_path", "path": expanded}
 
 
 def desktop_action(action, args):
@@ -304,10 +326,8 @@ def desktop_action(action, args):
 
     if action == "launch_app":
         name = str(args.get("name", "")).strip()
-        expanded = os.path.expandvars(os.path.expanduser(name))
-        if os.path.exists(expanded):
-            os.startfile(expanded)
-            return {"ok": True, "app_name": name, "launch_method": "explicit_path"}
+        if looks_like_path(name):
+            return launch_explicit_path(name)
         return launch_windows_app(name)
     if action == "click":
         x, y = int(args["x"]), int(args["y"])
