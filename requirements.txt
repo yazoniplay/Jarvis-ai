@@ -1,3 +1,4 @@
-pyautogui>=0.9.54
-pywinauto>=0.6.9
-pyperclip>=1.9.0
+# Pinned to the versions the test suite was run against. pywinauto and pyautogui are Windows desktop tools; the Windows-only tests are skipped elsewhere.
+pyautogui==0.9.54
+pywinauto==0.6.9
+pyperclip==1.11.0

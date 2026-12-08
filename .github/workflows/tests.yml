@@ -1,13 +1,18 @@
-name: Windows tests
+name: Tests
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,6 +21,6 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile Python
-        run: python -m compileall -q server.py agent_integrations.py tests
+        run: python -m compileall -q server.py agent_integrations.py router.py safety.py tests
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
