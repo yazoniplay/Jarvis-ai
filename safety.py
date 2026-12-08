@@ -3,6 +3,8 @@
 Standard library only, so it runs (and is tested) on any operating system.
 """
 import collections
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -48,6 +50,99 @@ class RateLimiter:
                 return False
             self._events.append(now)
             return True
+
+
+# ---------------------------------------------------------------- computer-task plans
+KNOWN_STEP_ACTIONS = frozenset({
+    "launch_app", "desktop_inspect", "desktop_click", "desktop_click_control", "desktop_type", "desktop_hotkey",
+    "desktop_press", "desktop_scroll", "desktop_visual_inspect", "browser_open", "browser_snapshot",
+    "browser_click_text", "browser_click_role", "browser_fill", "browser_press",
+    "browser_upload", "browser_scroll", "browser_back", "browser_wait", "open_url"})
+PLAN_MAX_STEPS = 20
+PLAN_MAX_CHARS = 6000  # the whole plan must fit in the approval dialog; longer plans are split, never truncated
+DISPLAY_KEYS = ("url", "name", "text", "role", "label", "placeholder", "window", "control_text", "value",
+                "path", "key", "keys", "x", "y", "amount", "milliseconds")
+
+# Actions whose output is web, screen or repository content written by someone else.
+UNTRUSTED_ACTIONS = frozenset({"browser_snapshot", "desktop_inspect", "desktop_visual_inspect"})
+UNTRUSTED_TOOL_NAMES = frozenset({"tavily_search", "github_read"})
+
+_SENSITIVE_FIELD = re.compile(r"password|passcode|passwd|\bpin\b|cvv|card|credit|iban|payment|billing|one-time", re.I)
+_SEND_WORDS = re.compile(r"\b(send|post|publish|submit|delete|remove|pay|buy|purchase|share|upload)\b", re.I)
+
+
+def tainting_call(name, args):
+    """True when running this call loads untrusted content into the conversation."""
+    if name in UNTRUSTED_TOOL_NAMES:
+        return True
+    if name == "computer_task":
+        return any(str((s or {}).get("action", "")).lower() in UNTRUSTED_ACTIONS for s in (args or {}).get("steps") or [])
+    return False
+
+
+def sensitive_step(action, args):
+    """Return a short reason when a step is sensitive enough to need its own approval, else None."""
+    args = args or {}
+    action = str(action).lower()
+    if action == "browser_upload":
+        return "upload a file from this computer"
+    if action in ("browser_fill", "desktop_type"):
+        target = " ".join(str(args.get(k, "")) for k in ("label", "placeholder", "window", "control_text", "text"))
+        if _SENSITIVE_FIELD.search(target):
+            return "type into a password or payment field"
+    if action in ("browser_click_text", "browser_click_role", "desktop_click_control"):
+        target = str(args.get("text") or args.get("name") or args.get("control_text") or "")
+        if _SEND_WORDS.search(target):
+            return "send, post, delete, pay or upload"
+    if action == "launch_app" and looks_like_path(args.get("name", "")):
+        return "open an explicit file path"
+    return None
+
+
+def looks_like_path(value):
+    text = str(value or "")
+    return bool(re.match(r"^(?:[A-Za-z]:[\\/]|\\\\|/|~[\\/]|\.{1,2}[\\/])", text) or re.search(r"[\\/]", text))
+
+
+def wrap_untrusted(text):
+    """Delimit content from the web, screen, repositories or files so the model treats it as data only."""
+    return "<<UNTRUSTED_CONTENT>>\n" + str(text) + "\n<<END_UNTRUSTED_CONTENT>>"
+
+
+def validate_plan(steps):
+    """Return a normalised copy of a computer-task plan, or raise ValueError with a clear reason."""
+    if not isinstance(steps, list) or not 1 <= len(steps) <= PLAN_MAX_STEPS:
+        raise ValueError(f"A task must have between 1 and {PLAN_MAX_STEPS} steps. Split larger work into several tasks.")
+    normalised = []
+    for index, step in enumerate(steps, 1):
+        if not isinstance(step, dict):
+            raise ValueError(f"Step {index} must be an object.")
+        action = str(step.get("action", "")).lower()
+        if action not in KNOWN_STEP_ACTIONS:
+            raise ValueError(f"Step {index} has an unsupported action: {action or '(missing)'}")
+        normalised.append({**step, "action": action})
+    if len(describe_plan(normalised)) > PLAN_MAX_CHARS:
+        raise ValueError(f"The plan is too long to show for approval (limit {PLAN_MAX_CHARS} characters). "
+                         "Split it into smaller tasks and request each one separately.")
+    return normalised
+
+
+def describe_step(index, step):
+    """One line per step: the action plus every key argument, with values shown in full."""
+    action = str(step.get("action", "")).lower()
+    parts = [f"{key}={json.dumps(step[key], ensure_ascii=False)}" for key in DISPLAY_KEYS
+             if step.get(key) not in (None, "", [])]
+    return f"{index}. {action}" + (" " + " ".join(parts) if parts else "")
+
+
+def describe_plan(steps):
+    return "\n".join(describe_step(i, s) for i, s in enumerate(steps, 1))
+
+
+def plan_id(steps):
+    """Stable fingerprint of the exact steps. Any change to any argument produces a new id."""
+    canonical = json.dumps(steps, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf8")).hexdigest()[:12]
 
 
 def rotate_token(path):

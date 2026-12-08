@@ -392,8 +392,12 @@ def desktop_action(action, args):
     raise ValueError("Unsupported desktop action: " + action)
 
 
-def computer_task(steps, visual_inspector=None):
-    """Run approved desktop/browser steps; visual_inspector is the server's Gemini vision adapter."""
+def computer_task(steps, visual_inspector=None, step_guard=None):
+    """Run approved desktop/browser steps.
+
+    visual_inspector: the server's Gemini vision adapter.
+    step_guard(index, action, args): called before each step; raise to stop the task at that step.
+    """
     _windows_only()
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise ValueError("A task must contain between 1 and 20 steps.")
@@ -405,6 +409,8 @@ def computer_task(steps, visual_inspector=None):
         action = str(step.get("action", "")).lower()
         args = {k: v for k, v in step.items() if k != "action"}
         try:
+            if step_guard is not None:
+                step_guard(index, action, args)
             if action == "desktop_visual_inspect":
                 if visual_inspector is None:
                     raise RuntimeError("Visual inspection is not configured.")

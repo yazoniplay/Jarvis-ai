@@ -125,16 +125,16 @@ class AgentToolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent_integrations.github_action("run_shell", "owner/repo")
 
-    def test_computer_approval_is_reused_within_one_turn(self):
+    def test_computer_approval_never_carries_over_between_calls(self):
         approvals = []
-        ctx = {"confirm": lambda *args: approvals.append(args) or True, "computer_approved": False}
+        ctx = {"confirm": lambda *args: approvals.append(args) or True}
         call = {"function": {"name": "computer_task",
                              "arguments": '{"steps":[{"action":"desktop_inspect"}]}'}}
         with patch.object(server, "run_computer_task", return_value={"ok": True}):
             server.exec_tool(call, ctx, lambda event: None)
             server.exec_tool(call, ctx, lambda event: None)
-        self.assertEqual(len(approvals), 1)
-        self.assertTrue(ctx["computer_approved"])
+        self.assertEqual(len(approvals), 2)
+        self.assertNotIn("computer_approved", ctx)
 
     def test_computer_task_reports_partial_progress(self):
         with patch.object(agent_integrations, "_windows_only"), patch.object(
