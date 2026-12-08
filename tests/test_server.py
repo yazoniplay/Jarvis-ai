@@ -30,7 +30,9 @@ class Fake(BaseHTTPRequestHandler):
             SEEN["gemini_bodies"].append(body)
             r = GEMINI_SCRIPT.pop(0) if GEMINI_SCRIPT else {"content": "No tools needed."}
             calls = [{"id": f"g{i}", "type": "function",
-                      "function": {"name": name, "arguments": json.dumps(args)}}
+                      "function": {"name": name, "arguments": json.dumps(args)},
+                      **({"extra_content": r["tool_call_extra_content"][i]}
+                         if i < len(r.get("tool_call_extra_content", [])) else {})}
                      for i, (name, args) in enumerate(r.get("tools", []))]
             payload = {"choices": [{"message": {"role": "assistant", "content": r.get("content"),
                                                   **({"tool_calls": calls} if calls else {})}}]}
@@ -119,6 +121,23 @@ class T(unittest.TestCase):
             server.gemini_task_turn("can you open youtube and search for minecraft", lambda event: None, {})
         self.assertEqual(SEEN["gemini_bodies"][0]["tool_choice"], "required")
         self.assertEqual(execute.call_args.args[0]["function"]["name"], "computer_task")
+
+    def test_gemini_thought_signature_is_preserved_across_tool_rounds(self):
+        signature = {"google": {"thought_signature": "opaque-gemini-signature"}}
+        GEMINI_SCRIPT.append({
+            "tools": [("computer_task", {"steps": [{"action": "launch_app", "name": "notepad"}]})],
+            "tool_call_extra_content": [signature],
+        })
+        GEMINI_SCRIPT.append({"content": "The task result is ready."})
+        with patch.object(server, "exec_tool", return_value={"ok": True, "steps_completed": 1}):
+            server.gemini_task_turn("open notepad", lambda event: None, {})
+        follow_up = SEEN["gemini_bodies"][1]["messages"]
+        assistant_tool_message = next(
+            message for message in follow_up
+            if message.get("role") == "assistant" and message.get("tool_calls")
+        )
+        self.assertEqual(assistant_tool_message["tool_calls"][0]["extra_content"], signature)
+        self.assertEqual(assistant_tool_message["tool_calls"][0]["id"], "g0")
 
     def test_explicit_action_engine_failure_is_not_hidden_by_groq(self):
         events = []
