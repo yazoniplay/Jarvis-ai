@@ -2,3 +2,4 @@
 pyautogui==0.9.54
 pywinauto==0.6.9
 pyperclip==1.11.0
+python-pptx==1.0.2
