@@ -202,11 +202,11 @@ Rules:
 # Explicit action phrasing is routed through Gemini's function-calling path.
 # Capability questions and ordinary conversation must remain chat-only.
 _TASK_ACTION_RE = re.compile(
-    r"^\\s*(?:(?:hey\\s+)?jarvis[,! ]*)?(?:please\\s+)?"
-    r"(?:(?:can|could|would)\\s+you\\s+(?:please\\s+)?)?"
+    r"^\s*(?:(?:hey\s+)?jarvis[,! ]*)?(?:please\s+)?"
+    r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:open|launch|start|close|quit|switch|click|press|type|enter|"
     r"search|browse|navigate|go|visit|play|upload|download|install|uninstall|"
-    r"move|copy|delete|send|post|schedule|run|execute|control|fill|submit)\\b",
+    r"move|copy|delete|send|post|schedule|run|execute|control|fill|submit)\b",
     re.I,
 )
 
