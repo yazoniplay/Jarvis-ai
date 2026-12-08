@@ -66,7 +66,8 @@ DISPLAY_KEYS = ("url", "name", "text", "role", "label", "placeholder", "window",
 
 # Actions whose output is web, screen or repository content written by someone else.
 UNTRUSTED_ACTIONS = frozenset({"browser_snapshot", "desktop_inspect", "desktop_visual_inspect"})
-UNTRUSTED_TOOL_NAMES = frozenset({"tavily_search", "github_read"})
+UNTRUSTED_TOOL_NAMES = frozenset({"tavily_search", "github_read", "list_folder", "read_file",
+                                  "search_files", "web_fetch"})
 
 _SENSITIVE_FIELD = re.compile(r"password|passcode|passwd|\bpin\b|cvv|card|credit|iban|payment|billing|one-time", re.I)
 _SEND_WORDS = re.compile(r"\b(send|post|publish|submit|delete|remove|pay|buy|purchase|share|upload)\b", re.I)
@@ -115,23 +116,36 @@ def check_upload_path(path, jarvis_root, data_dir):
     if not raw:
         raise ValueError("An upload needs a file path.")
     real = os.path.normcase(os.path.realpath(raw))
+    reason = secret_path_reason(real) or inside_protected_reason(real, [jarvis_root, data_dir])
+    if reason:
+        raise ValueError(reason)
+    if not os.path.isfile(real):
+        raise FileNotFoundError("The upload file does not exist: " + raw)
+    return os.path.realpath(raw)
+
+
+def secret_path_reason(real):
+    """Why a resolved path must never be uploaded or read, or None. Shared by uploads and folder reads."""
     parts = {p.lower() for p in re.split(r"[\\/]", real) if p}
     if parts & _BLOCKED_UPLOAD_DIRS:
-        raise ValueError("Refused: files in .ssh, .aws or .gnupg folders are never uploaded.")
+        return "Refused: files in .ssh, .aws or .gnupg folders are never uploaded or read."
     name = os.path.basename(real).lower()
     if any(fnmatch.fnmatch(name, pattern) for pattern in _BLOCKED_UPLOAD_NAMES):
-        raise ValueError("Refused: this looks like a secret or credential file (" + os.path.basename(real) + ").")
-    for protected in (jarvis_root, data_dir):
+        return "Refused: this looks like a secret or credential file (" + os.path.basename(real) + ")."
+    return None
+
+
+def inside_protected_reason(real, protected_paths):
+    """Why a resolved path lies inside JARVIS's own folder or data, or None."""
+    for protected in protected_paths:
         base = os.path.normcase(os.path.realpath(protected))
         try:
             inside = os.path.commonpath([real, base]) == base
         except ValueError:  # different drives on Windows
             inside = False
         if inside:
-            raise ValueError("Refused: JARVIS's own folder and data are never uploaded.")
-    if not os.path.isfile(real):
-        raise FileNotFoundError("The upload file does not exist: " + raw)
-    return os.path.realpath(raw)
+            return "Refused: JARVIS's own folder and data are never uploaded or read."
+    return None
 
 
 def looks_like_path(value):

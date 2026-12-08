@@ -77,6 +77,14 @@ Keys in `.env`:
 - **Planning and latency:** `router.py` decides each message's route before anything else runs. Only short greetings and small talk (for example "hello", "thanks", "how are you") skip the Gemini planner and stream straight from the chat model. Everything else goes to the planner first, including memory statements, reminders, wipes and any request for an action, because the chat model has no tools. The server records the route and the planner, first-text and total durations for the last turn (no message text) and shows them as "Last turn (server)" in the SYSTEM panel.
 - Visual inspection captures the current Windows desktop, scales the image down, and sends it to Gemini. Screen contents are treated as untrusted data, not instructions.
 
+## Files and web access
+
+- **Folders JARVIS can read:** `list_folder`, `read_file` and `search_files` work only inside folders listed in `data/folders.json` (a JSON list of paths). Without that file, they use `Documents`, `Desktop` and `Downloads` under your user folder. Paths are resolved before checking, so `..` and symlinks cannot leave those folders. Secret files (`.env`, keys, `*.pem`, `passwords*`), `.ssh`/`.aws`/`.gnupg` folders, and JARVIS's own folder are never read. Reads are capped at 20,000 characters; `.docx` text is extracted. These reads are read-only and mark the conversation as untrusted, so sensitive steps need their own approval afterwards.
+- **Search in apps:** `search_in_app` opens a search in `youtube`, `google`, `maps`, `wikipedia` or `spotify`. Templates live in the built-in list and can be overridden or extended in `data/searches.json` (a JSON object mapping an app name to a URL with `{q}` where the query goes). Only `http`, `https` and `spotify` templates are accepted.
+- **Web pages:** `web_fetch` reads the text of public http(s) pages. It refuses loopback, private, link-local and reserved addresses, checks every redirect, allows at most 5 redirects, and caps the body and the text. Page text is untrusted data.
+- **Known limit:** the address is checked when the name is resolved, and the connection then resolves it again. A DNS server that changes its answer between the two could still reach a private address.
+- **Logs:** each chat turn logs under one request ID (for example `[1e75babb]`), so its lines can be grepped together. Route and timing lines carry no message text, and credentials are redacted.
+
 ## Approval model
 
 JARVIS builds a complete `computer_task` plan and asks "Should I execute?" once before running its steps. GitHub writes also require approval. Read-only web search and repository reads do not. If a task changes materially, JARVIS should present the revised plan for approval.
