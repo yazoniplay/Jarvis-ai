@@ -199,6 +199,23 @@ Rules:
 - Spoken replies: short, natural sentences, no markdown, no lists unless asked."""
 
 
+# Explicit action phrasing is routed through Gemini's function-calling path.
+# Capability questions and ordinary conversation must remain chat-only.
+_TASK_ACTION_RE = re.compile(
+    r"^\\s*(?:(?:hey\\s+)?jarvis[,! ]*)?(?:please\\s+)?"
+    r"(?:(?:can|could|would)\\s+you\\s+(?:please\\s+)?)?"
+    r"(?:open|launch|start|close|quit|switch|click|press|type|write|enter|"
+    r"search|browse|navigate|go|visit|play|upload|download|install|uninstall|"
+    r"create|make|build|save|move|copy|delete|send|post|schedule|set|run|"
+    r"execute|control|fill|submit)\\b",
+    re.I,
+)
+
+
+def is_explicit_action_request(text):
+    return bool(_TASK_ACTION_RE.search(str(text or "")))
+
+
 @tool("remember", "Store a durable fact about the user as a short self-contained sentence. category: "
       "preference, person, project, goal, routine or fact. Never store secrets.",
       {"text": S, "category": S}, ["text"])
@@ -334,6 +351,9 @@ _STEP = {"type": "object", "properties": {
       "Use browser_snapshot to inspect the current page before clicking or filling. Supports launching any installed app, "
       "desktop mouse/keyboard input, browser navigation/clicking/forms/uploads, and opening URLs. "
       "Put the complete plan in steps so JARVIS asks for approval once before executing the task. "
+      "For YouTube searches, open the results URL in the user's default browser, inspect with browser_snapshot, then click the first actual video result. "
+      "For requests to create a playable game in Notepad, launch Notepad, type a compact self-contained HTML/CSS/JavaScript game (keep it under 4500 characters), "
+      "save it as an .html file in the user's Documents folder, then open that local HTML file in the default browser. "
       "For YouTube Studio uploads, use browser_open, browser_snapshot, browser_click_text/browser_click_role, browser_upload, "
       "browser_fill and browser_press as appropriate. Never claim success unless the returned step confirms it.",
       {"steps": {"type": "array", "items": _STEP}}, ["steps"], confirm=True)
@@ -473,12 +493,18 @@ def gemini_task_turn(q, emit, ctx):
                  "the computer_task or github_write confirmation mechanism before consequential actions. "
                  "Browser actions must use the user's existing Windows default browser and its normal profile, not a separate automation browser. "
                  "Inspect the page with browser_snapshot before interacting. If a cookie consent dialog appears, choose Reject optional or necessary-only; do not accept optional tracking by default. "
+                 "If the latest user message is an explicit action request, you MUST call the most appropriate supplied function; do not answer with a refusal or a capability disclaimer. "
+                 "For a Windows app or browser task, use computer_task and include the full ordered steps. "
+                 "For a YouTube search and first-video request, open the search results in the user's existing browser, inspect the page, then click the first video result. "
+                 "For a playable Notepad game, create a small self-contained HTML game, save it as an .html file, and open it in the default browser. "
                  "If no function is needed, return a short internal routing note; the normal Groq chat model will answer."}] + ctx_msgs()
     outcomes = []
     used_tools = False
     for turn in range(6):
+        explicit_action = is_explicit_action_request(q)
         request_body = {"model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-                        "messages": messages, "tools": specs(), "tool_choice": "auto",
+                        "messages": messages, "tools": specs(),
+                        "tool_choice": "required" if explicit_action else "auto",
                         "max_tokens": 4096, "stream": False}
         with gemini_request(request_body, 90) as response:
             payload = json.loads(response.read())
@@ -488,6 +514,11 @@ def gemini_task_turn(q, emit, ctx):
         message = choices[0].get("message") or {}
         calls = message.get("tool_calls") or []
         if not calls:
+            if explicit_action and not used_tools:
+                raise RuntimeError(
+                    "Gemini did not return a desktop/action tool call for this explicit request. "
+                    "Check GEMINI_MODEL and confirm that the configured Gemini model supports function calling."
+                )
             if used_tools and message.get("content"):
                 outcomes.append({"agent_summary": str(message["content"])[:3000]})
             return json.dumps(outcomes, ensure_ascii=False)[:16000] if used_tools else ""
@@ -575,10 +606,18 @@ def run_turn(text, emit, ctx):
         try:
             emit({"t": "state", "v": "THINKING"})
             task_context = ""
+            explicit_action = is_explicit_action_request(text)
             try:
                 task_context = gemini_task_turn(text, emit, ctx)
             except Exception as exc:
-                # Keep ordinary conversation available if Gemini is unconfigured or unavailable.
+                if explicit_action:
+                    # Never let Groq turn a task-engine failure into a false "I can't control your PC" claim.
+                    answer = "I couldn't execute that request because the Gemini task engine failed: " + str(exc)[:450]
+                    emit({"t": "text", "v": answer})
+                    emit({"t": "end"})
+                    HIST.append({"role": "assistant", "content": answer})
+                    return
+                # Ordinary conversation remains available if Gemini is unconfigured or unavailable.
                 task_context = json.dumps({"task_execution_unavailable": str(exc)[:500]})
             emit({"t": "state", "v": "THINKING"})
             m = groq_stream(text, lambda chunk: emit({"t": "text", "v": chunk}), task_context)
