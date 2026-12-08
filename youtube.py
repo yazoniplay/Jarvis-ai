@@ -90,12 +90,15 @@ def upload_steps(spec):
 
 
 def failure_message(result, steps):
-    """Say plainly how far the upload got. Nothing is published before the final step."""
+    """Say plainly how far the upload got. Nothing is published before the final step.
+
+    computer_task numbers failed_step from 1, so the final step is len(steps).
+    """
     index = result.get("failed_step")
     error = str(result.get("error") or "the step failed")
-    last = len(steps) - 1
-    if isinstance(index, int) and index >= last:
-        return ("The upload stopped at its final step (" + str(result.get("failed_action", "publish")) + "): "
-                + error + ". Check YouTube Studio before trying again, because the video may already be saved.")
-    where = ("step %d (%s)" % (index + 1, result.get("failed_action", "unknown"))) if isinstance(index, int) else "a step"
+    action = result.get("failed_action", "unknown")
+    if isinstance(index, int) and index >= len(steps):
+        return ("The upload stopped at its final step (" + str(action) + "): " + error
+                + ". Check YouTube Studio before trying again, because the video may already be saved.")
+    where = ("step %d (%s)" % (index, action)) if isinstance(index, int) else "a step"
     return "Nothing was published. The upload stopped at " + where + ": " + error + "."

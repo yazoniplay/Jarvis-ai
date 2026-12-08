@@ -136,8 +136,16 @@ class FailureReportTests(unittest.TestCase):
     def test_failure_at_publish_asks_the_user_to_check_studio(self):
         steps = youtube.upload_steps({"path": "/v/a.mp4", "title": "T", "description": "",
                                       "visibility": "private", "made_for_kids": False})
-        result = {"ok": False, "failed_step": len(steps) - 1, "failed_action": "browser_click_text", "error": "disabled"}
+        # computer_task numbers failed_step from 1, so the final step is len(steps).
+        result = {"ok": False, "failed_step": len(steps), "failed_action": "browser_click_text", "error": "disabled"}
         self.assertIn("Check YouTube Studio", youtube.failure_message(result, steps))
+        self.assertNotIn("Nothing was published", youtube.failure_message(result, steps))
+
+    def test_failure_message_names_the_step_number_counted_from_one(self):
+        steps = youtube.upload_steps({"path": "/v/a.mp4", "title": "T", "description": "",
+                                      "visibility": "private", "made_for_kids": False})
+        result = {"ok": False, "failed_step": 1, "failed_action": "browser_open", "error": "no browser"}
+        self.assertIn("step 1 (browser_open)", youtube.failure_message(result, steps))
 
 
 if __name__ == "__main__":
