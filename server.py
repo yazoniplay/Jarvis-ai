@@ -10,7 +10,7 @@ import base64, collections, hmac, io, json, os, platform, queue, re, secrets, sh
 import sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 from agent_integrations import (computer_task as run_computer_task, tavily_search as run_tavily_search,
                                 github_action as run_github_action, discover_windows_apps, launch_windows_app,
-                                launch_explicit_path, exact_app_match, desktop_input)
+                                launch_explicit_path, exact_app_match, desktop_input, github_write_preview)
 from safety import (RateLimiter, redact, rotate_token, tainting_call, sensitive_step, wrap_untrusted,
                     validate_plan, describe_plan, describe_step, plan_id, check_upload_path, looks_like_path)
 from concurrent.futures import ThreadPoolExecutor
@@ -405,7 +405,27 @@ def describe_action(t, args):
         steps = args.get("steps") or []
         return ("Execute this plan? Every step is listed in full.\n" + describe_plan(steps) +
                 f"\n\nPlan ID {plan_id(steps)}. Approving runs exactly these steps.")
+    if t["name"] == "github_write":
+        return github_write_text(args)
     return t["description"] + "\n" + json.dumps(args, ensure_ascii=False, indent=1)
+
+
+def github_write_text(args):
+    info = github_write_preview(args.get("operation", "write_file"), args.get("repository", ""), args.get("path", ""),
+                                args.get("branch", "main"), args.get("content", ""), args.get("message", "Update via JARVIS"))
+    lines = ["Commit to GitHub? This writes directly to the branch below.",
+             f"Repository: {info['repository']}",
+             f"Branch: {info['branch']}" + (f"  (default branch: {info['default_branch']})" if info.get("default_branch") else ""),
+             f"Operation: {info['operation']}",
+             f"Path: {info['path']}"]
+    if info["operation"] == "write_file":
+        state = "new file" if info.get("exists") is False else "existing file" if info.get("exists") else "file state unknown"
+        lines.append(f"File: {state}, {info.get('new_bytes', 0)} bytes; diff +{info.get('added_lines', '?')} / -{info.get('removed_lines', '?')} lines")
+    lines.append(f"Commit message: {info['message']}")
+    lines += [f"WARNING: {w}" for w in info["warnings"]]
+    if info.get("preview_error"):
+        lines.append("Preview incomplete: " + info["preview_error"])
+    return "\n".join(lines)
 
 
 def web_confirm(t, args, emit):
@@ -486,6 +506,13 @@ def t_github_read(a, ctx):
        "repository": S, "path": S, "branch": S, "content": S, "message": S},
       ["operation", "repository", "path"], confirm=True)
 def t_github_write(a, ctx):
+    if str(a["path"]).lstrip("/").lower().startswith(".github/workflows/"):
+        # Workflow files run code with repository secrets, so they get a second, explicit approval.
+        approved = ctx["confirm"]({"name": "github_workflow", "description": (
+            "EXTRA APPROVAL: this changes a GitHub Actions workflow. Workflows run code with the repository's secrets.")},
+            {"path": a["path"], "repository": a["repository"], "branch": a.get("branch", "main")}, ctx["emit"])
+        if not approved:
+            return {"error": "The workflow change was not approved, so nothing was committed."}
     return run_github_action(a["operation"], a["repository"], a["path"],
                              a.get("branch", "main"), a.get("content", ""), a.get("message", "Update via JARVIS"))
 

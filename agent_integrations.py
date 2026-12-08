@@ -527,6 +527,40 @@ def _github_request(method, path, payload=None):
         raise RuntimeError("GitHub API " + str(exc.code) + ": " + detail[:400])
 
 
+def github_write_preview(operation, repository, path, branch="", content="", message="Update via JARVIS"):
+    """Everything a person needs to see before a GitHub write is approved. Read-only; never writes."""
+    branch = str(branch or "").strip() or "main"
+    info = {"operation": operation, "repository": repository, "path": path, "branch": branch,
+            "message": str(message)[:180], "warnings": []}
+    try:
+        meta = github_action("get_repo", repository)
+        info["default_branch"] = meta.get("default_branch")
+        if branch == meta.get("default_branch"):
+            info["warnings"].append("This is the repository's default branch (" + branch + "). The commit goes straight into it.")
+    except Exception as exc:
+        info["preview_error"] = "Could not read repository details: " + str(exc)[:160]
+    if operation == "write_file":
+        info["new_bytes"] = len(str(content).encode("utf-8"))
+        new_lines = str(content).splitlines()
+        try:
+            old = github_action("read_file", repository, path, branch)
+            old_lines = str(old.get("content", "")).splitlines()
+            info["exists"] = True
+            added = removed = 0
+            for line in difflib.unified_diff(old_lines, new_lines, lineterm="", n=0):
+                if line.startswith("+") and not line.startswith("+++"):
+                    added += 1
+                elif line.startswith("-") and not line.startswith("---"):
+                    removed += 1
+            info.update(added_lines=added, removed_lines=removed)
+        except Exception as exc:
+            if "GitHub API 404" in str(exc):
+                info.update(exists=False, added_lines=len(new_lines), removed_lines=0)
+            else:
+                info["preview_error"] = "Could not read the current file: " + str(exc)[:160]
+    return info
+
+
 def github_action(operation, repository, path="", branch="main", content="", message="Update via JARVIS"):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", str(repository)):
         raise ValueError("Repository must be owner/name.")
