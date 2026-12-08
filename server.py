@@ -13,6 +13,7 @@ from agent_integrations import (computer_task as run_computer_task, tavily_searc
                                 launch_explicit_path, exact_app_match, desktop_input, github_write_preview)
 from safety import (RateLimiter, redact, rotate_token, tainting_call, sensitive_step, wrap_untrusted,
                     validate_plan, describe_plan, describe_step, plan_id, check_upload_path, looks_like_path)
+from router import PLANNER, route_message
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -784,36 +785,61 @@ def _log_actions(ctx):
     ctx["actions"] = []
 
 
+TIMINGS = {"route": None, "planner_ms": None, "first_token_ms": None, "total_ms": None}
+
+
+def last_timings():
+    """Durations of the most recent turn. Never contains message text."""
+    return dict(TIMINGS)
+
+
+def _ms(since):
+    return int((time.monotonic() - since) * 1000)
+
+
 def run_turn(text, emit, ctx):
     with TURN_LOCK:
         CANCEL.clear()  # a Stop only applies to the turn that was running when it was pressed
         ctx["actions"] = []
         HIST.append({"role": "user", "content": text})
+        started = time.monotonic()
+        timings = {"route": route_message(text), "planner_ms": None, "first_token_ms": None, "total_ms": None}
+        first_token = {"at": None}
+
+        def emit_text(chunk):
+            if first_token["at"] is None:
+                first_token["at"] = _ms(started)
+            emit({"t": "text", "v": chunk})
+
         try:
             emit({"t": "state", "v": "THINKING"})
             task_context = ""
             explicit_action = is_explicit_action_request(text)
-            try:
-                task_context = gemini_task_turn(text, emit, ctx)
-            except Cancelled:
-                emit({"t": "text", "v": "Stopped."}); emit({"t": "end"})
-                _log_actions(ctx); HIST.append({"role": "assistant", "content": "Stopped by the user."})
-                return
-            except Exception as exc:
-                if explicit_action:
-                    # Never let Groq turn a task-engine failure into a false "I can't control your PC" claim.
-                    answer = "I couldn't execute that request because the Gemini task engine failed: " + str(exc)[:450]
-                    emit({"t": "text", "v": answer})
-                    emit({"t": "end"})
-                    _log_actions(ctx)
-                    HIST.append({"role": "assistant", "content": answer})
+            if timings["route"] == PLANNER:
+                planner_started = time.monotonic()
+                try:
+                    task_context = gemini_task_turn(text, emit, ctx)
+                except Cancelled:
+                    emit({"t": "text", "v": "Stopped."}); emit({"t": "end"})
+                    _log_actions(ctx); HIST.append({"role": "assistant", "content": "Stopped by the user."})
                     return
-                # Ordinary conversation remains available if Gemini is unconfigured or unavailable.
-                task_context = json.dumps({"task_execution_unavailable": str(exc)[:500]})
-            _log_actions(ctx)
+                except Exception as exc:
+                    if explicit_action:
+                        # Never let Groq turn a task-engine failure into a false "I can't control your PC" claim.
+                        answer = "I couldn't execute that request because the Gemini task engine failed: " + str(exc)[:450]
+                        emit({"t": "text", "v": answer})
+                        emit({"t": "end"})
+                        _log_actions(ctx)
+                        HIST.append({"role": "assistant", "content": answer})
+                        return
+                    # Ordinary conversation remains available if Gemini is unconfigured or unavailable.
+                    task_context = json.dumps({"task_execution_unavailable": str(exc)[:500]})
+                finally:
+                    timings["planner_ms"] = _ms(planner_started)
+                _log_actions(ctx)
             emit({"t": "state", "v": "THINKING"})
             try:
-                m = groq_stream(text, lambda chunk: emit({"t": "text", "v": chunk}), task_context)
+                m = groq_stream(text, emit_text, task_context)
             except Cancelled:
                 emit({"t": "text", "v": "Stopped."}); emit({"t": "end"})
                 _log_actions(ctx); HIST.append({"role": "assistant", "content": "Stopped by the user."})
@@ -821,6 +847,9 @@ def run_turn(text, emit, ctx):
             emit({"t": "end"})
             HIST.append({"role": "assistant", "content": m["content"] or None})
         finally:
+            timings["first_token_ms"] = first_token["at"]
+            timings["total_ms"] = _ms(started)
+            TIMINGS.update(timings)
             jsave("hist.json", HIST[-60:])
 
 
@@ -1074,7 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(ROOT, "ui.html"), "rb") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
         if not self._auth(): return self._send(401, {"error": "Unauthorized"})
-        if u.path == "/api/status": return self._send(200, status())
+        if u.path == "/api/status": return self._send(200, {**status(), "latency": last_timings()})
         if u.path == "/api/settings": return self._send(200, get_settings())
         if u.path == "/api/state":
             since = int(urllib.parse.parse_qs(u.query).get("since", ["-1"])[0])

@@ -74,6 +74,7 @@ Keys in `.env`:
 
 - **Chat provider rule:** if any Groq key is set, Groq writes chat replies (streamed). Otherwise Gemini writes them, in one piece. If every Groq key is rate-limited, that one reply falls back to Gemini.
 - `GEMINI_MODEL` defaults to `gemini-3.5-flash-lite`.
+- **Planning and latency:** `router.py` decides each message's route before anything else runs. Only short greetings and small talk (for example "hello", "thanks", "how are you") skip the Gemini planner and stream straight from the chat model. Everything else goes to the planner first, including memory statements, reminders, wipes and any request for an action, because the chat model has no tools. The server records the route and the planner, first-text and total durations for the last turn (no message text) and shows them as "Last turn (server)" in the SYSTEM panel.
 - Visual inspection captures the current Windows desktop, scales the image down, and sends it to Gemini. Screen contents are treated as untrusted data, not instructions.
 
 ## Approval model

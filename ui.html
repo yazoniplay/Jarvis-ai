@@ -41,7 +41,7 @@ body.calm .r,body.calm .core{animation:none}
 <div class="hud">
 <header><span>J.A.R.V.I.S. v0.1.0</span><span id="clock"></span></header>
 <div class="col side">
-  <div class="panel"><h3>SYSTEM</h3><div class="row"><span>Groq</span><span id="sGroq">…</span></div><div class="row"><span>Fish Audio</span><span id="sFish">…</span></div><div class="row"><span>Voice latency</span><span id="sLat">—</span></div><div class="row"><span>Scheduler</span><span id="sSch">not armed</span></div><div class="row"><span>Mic</span><span id="sMic">off</span></div></div>
+  <div class="panel"><h3>SYSTEM</h3><div class="row"><span>Groq</span><span id="sGroq">…</span></div><div class="row"><span>Fish Audio</span><span id="sFish">…</span></div><div class="row"><span>Voice latency</span><span id="sLat">—</span></div><div class="row"><span>Last turn (server)</span><span id="sLatSrv">—</span></div><div class="row"><span>Scheduler</span><span id="sSch">not armed</span></div><div class="row"><span>Mic</span><span id="sMic">off</span></div></div>
   <div class="panel" style="max-height:30%;overflow:auto"><h3>SCHEDULE</h3><div id="sch"></div></div>
   <div class="panel" style="flex:1;overflow:auto"><h3>MEMORY</h3><div id="mem">—</div></div>
 </div>
@@ -144,7 +144,7 @@ async function send(text){
     const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
     for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
       while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line)continue;let ev;try{ev=JSON.parse(line)}catch{continue}
-        if(ev.t==="text")cb.text(ev.v);else if(ev.t==="end")cb.end();
+        if(ev.t==="text")cb.text(ev.v);else if(ev.t==="end"){cb.end();showLatency()}
         else if(ev.t==="state"){if(ev.v==="EXECUTING")go("EXECUTING");else if(ev.v==="THINKING"&&state==="EXECUTING")go("THINKING")}
         else if(ev.t==="action"&&ev.v.type==="open_url")window.open(ev.v.url,"_blank","noopener");
         else if(ev.t==="confirm"){const ok=confirm(`JARVIS requests permission:\n${ev.tool} — ${ev.description}`);api("/api/confirm",{method:"POST",body:{id:ev.id,approve:ok}}).catch(()=>{})}
@@ -189,6 +189,9 @@ async function refresh(){try{
   for(const e of s.events){lastEv=Math.max(lastEv,e.n);log("j","[SCHEDULE] "+e.label);
     if(e.text){log("j",e.text);if(!pcAudio&&state==="IDLE"){const sp=makeSpeaker(performance.now());sp.text(e.text+" ");sp.flush();sp.end()}}}
 }catch(e){$("sSch").textContent="offline"}}
+function showLatency(){api("/api/status").then(s=>{const t=s.latency||{};if(!t.route)return;
+  const ms=v=>v==null?"n/a":v+" ms";
+  $("sLatSrv").textContent=(t.route==="chat"?"chat only":"planner")+" · first text "+ms(t.first_token_ms)+" · total "+ms(t.total_ms)}).catch(()=>{})}
 async function status(){try{const s=await api("/api/status");
   $("sGroq").textContent=!s.groq.configured?"no key":s.groq.ok?"online":"error";$("sFish").textContent=s.fish.configured?"configured":"no key";
   if(!s.groq.configured||!s.fish.configured)log("err","Missing keys. Edit the .env file next to server.py and restart the server.");
