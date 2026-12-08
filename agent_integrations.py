@@ -15,7 +15,10 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+from safety import check_upload_path
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get("JARVIS_DATA") or os.path.join(ROOT, "data")
 
 
 def _windows_only():
@@ -151,9 +154,7 @@ def browser_action(action, args):
         return {"ok": True, "browser_window": title}
 
     if action == "upload":
-        path = os.path.abspath(os.path.expanduser(str(args["path"])))
-        if not os.path.isfile(path):
-            raise FileNotFoundError("The supplied upload file does not exist: " + path)
+        path = check_upload_path(args.get("path"), ROOT, DATA_DIR)
         from pywinauto import Desktop
         import pyautogui
         pyautogui.sleep(0.4)

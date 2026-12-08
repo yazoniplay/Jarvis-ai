@@ -92,13 +92,16 @@ class ApprovalFlowTests(unittest.TestCase):
         self.assertIn("needs a person", result["error"])
 
     def test_approval_dialog_text_lists_the_complete_plan(self):
+        clip = os.path.join(tempfile.mkdtemp(), "video.mp4")
+        with open(clip, "w") as handle:
+            handle.write("x")
         args = {"steps": [{"action": "browser_open", "url": "https://example.com/a"},
-                          {"action": "browser_upload", "path": "C:/Users/me/Documents/video.mp4"}]}
+                          {"action": "browser_upload", "path": clip}]}
         args = server._validate_computer_task(args)
         text = server.describe_action(server.TOOLS["computer_task"], args)
         self.assertIn("1. browser_open", text)
         self.assertIn("2. browser_upload", text)
-        self.assertIn("C:/Users/me/Documents/video.mp4", text)
+        self.assertIn(os.path.basename(clip), text)
         self.assertIn(safety.plan_id(args["steps"]), text)
 
     def test_web_emits_full_plan_to_the_browser(self):

@@ -10,7 +10,7 @@ import base64, collections, hmac, io, json, os, platform, queue, re, secrets, sh
 import sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid, webbrowser
 from agent_integrations import computer_task as run_computer_task, tavily_search as run_tavily_search, github_action as run_github_action, discover_windows_apps, launch_windows_app
 from safety import (RateLimiter, redact, rotate_token, tainting_call, sensitive_step, wrap_untrusted,
-                    validate_plan, describe_plan, describe_step, plan_id)
+                    validate_plan, describe_plan, describe_step, plan_id, check_upload_path)
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -388,7 +388,12 @@ _STEP = {"type": "object", "properties": {
 
 
 def _validate_computer_task(args):
-    return {**args, "steps": validate_plan(args.get("steps"))}
+    steps = validate_plan(args.get("steps"))
+    for step in steps:
+        if step["action"] == "browser_upload":
+            # Resolve and vet the file now, so the approval dialog shows the exact path that will be sent.
+            step["path"] = check_upload_path(step.get("path"), ROOT, DATA)
+    return {**args, "steps": steps}
 
 
 @tool("computer_task",

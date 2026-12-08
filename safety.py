@@ -3,6 +3,7 @@
 Standard library only, so it runs (and is tested) on any operating system.
 """
 import collections
+import fnmatch
 import hashlib
 import json
 import os
@@ -97,6 +98,40 @@ def sensitive_step(action, args):
     if action == "launch_app" and looks_like_path(args.get("name", "")):
         return "open an explicit file path"
     return None
+
+
+_BLOCKED_UPLOAD_DIRS = frozenset({".ssh", ".aws", ".gnupg"})
+_BLOCKED_UPLOAD_NAMES = (".env", ".env.*", "id_rsa*", "id_ed25519*", "*.pem", "*.key", "*.kdbx",
+                         "*.p12", "*.pfx", "passwords*", "*password*")
+
+
+def check_upload_path(path, jarvis_root, data_dir):
+    """Return the resolved path for an upload, or raise ValueError/FileNotFoundError.
+
+    Refuses credential folders, secret-looking file names, and anything inside JARVIS's own
+    folder or data directory. Symlinks are resolved first, so a link cannot hide a blocked file.
+    """
+    raw = os.path.expandvars(os.path.expanduser(str(path or "").strip()))
+    if not raw:
+        raise ValueError("An upload needs a file path.")
+    real = os.path.normcase(os.path.realpath(raw))
+    parts = {p.lower() for p in re.split(r"[\\/]", real) if p}
+    if parts & _BLOCKED_UPLOAD_DIRS:
+        raise ValueError("Refused: files in .ssh, .aws or .gnupg folders are never uploaded.")
+    name = os.path.basename(real).lower()
+    if any(fnmatch.fnmatch(name, pattern) for pattern in _BLOCKED_UPLOAD_NAMES):
+        raise ValueError("Refused: this looks like a secret or credential file (" + os.path.basename(real) + ").")
+    for protected in (jarvis_root, data_dir):
+        base = os.path.normcase(os.path.realpath(protected))
+        try:
+            inside = os.path.commonpath([real, base]) == base
+        except ValueError:  # different drives on Windows
+            inside = False
+        if inside:
+            raise ValueError("Refused: JARVIS's own folder and data are never uploaded.")
+    if not os.path.isfile(real):
+        raise FileNotFoundError("The upload file does not exist: " + raw)
+    return os.path.realpath(raw)
 
 
 def looks_like_path(value):
