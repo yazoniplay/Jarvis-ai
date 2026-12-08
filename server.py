@@ -858,6 +858,7 @@ def _log_actions(ctx):
     ctx["actions"] = []
 
 
+ACKNOWLEDGEMENT_TEXT = "Certainly, one moment."
 TIMINGS = {"route": None, "planner_ms": None, "first_token_ms": None, "total_ms": None}
 
 
@@ -891,6 +892,8 @@ def run_turn(text, emit, ctx):
             task_context = ""
             explicit_action = is_explicit_action_request(text)
             if timings["route"] == PLANNER:
+                if explicit_action:
+                    emit({"t": "ack", "v": ACKNOWLEDGEMENT_TEXT})  # shown while the planner works
                 planner_started = time.monotonic()
                 try:
                     task_context = gemini_task_turn(text, emit, ctx)

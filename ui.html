@@ -36,6 +36,7 @@ label{display:block;margin:10px 0 4px;font-size:12px;letter-spacing:.15em}
 @media(max-width:900px){.hud{grid-template-columns:1fr}.col.side{display:none}header,.bar{grid-column:1}}
 @media(prefers-reduced-motion:reduce){.r,.core{animation:none}}
 body.calm .r,body.calm .core{animation:none}
+.j.ack{opacity:.6;font-style:italic}
 </style></head>
 <body data-state="INITIALIZING">
 <div class="hud">
@@ -137,14 +138,14 @@ async function send(text){
   if(!text.trim())return;ctl?.abort();stopSpeech();if(state==="SPEAKING")go("INTERRUPTED");
   const my=ctl=new AbortController(),t0=performance.now();log("u",text);
   const sp=makeSpeaker(t0);let cur=null;
-  const cb={text(t){if(!cur){cur=document.createElement("div");cur.className="j";$("log").append(cur)}cur.textContent+=t;$("log").scrollTop=1e9;sp.text(t)},end(){cur=null;sp.flush()}};
+  const cb={text(t){clearAck();if(!cur){cur=document.createElement("div");cur.className="j";$("log").append(cur)}cur.textContent+=t;$("log").scrollTop=1e9;sp.text(t)},end(){clearAck();cur=null;sp.flush()}};
   try{go("THINKING");
     const r=await fetch("/api/chat",{method:"POST",signal:my.signal,headers:H(),body:JSON.stringify({text})});
     if(!r.ok){let m=r.statusText;try{m=(await r.json()).error}catch{}throw new Error(r.status===401?"Not authorised. Open the link printed in the server window.":m)}
     const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
     for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
       while((i=buf.indexOf("\n"))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line)continue;let ev;try{ev=JSON.parse(line)}catch{continue}
-        if(ev.t==="text")cb.text(ev.v);else if(ev.t==="end"){cb.end();showLatency()}
+        if(ev.t==="text")cb.text(ev.v);else if(ev.t==="ack")showAck(ev.v);else if(ev.t==="end"){cb.end();showLatency()}
         else if(ev.t==="state"){if(ev.v==="EXECUTING")go("EXECUTING");else if(ev.v==="THINKING"&&state==="EXECUTING")go("THINKING")}
         else if(ev.t==="action"&&ev.v.type==="open_url")window.open(ev.v.url,"_blank","noopener");
         else if(ev.t==="confirm"){const ok=confirm(`JARVIS requests permission:\n${ev.tool} — ${ev.description}`);api("/api/confirm",{method:"POST",body:{id:ev.id,approve:ok}}).catch(()=>{})}
@@ -189,6 +190,9 @@ async function refresh(){try{
   for(const e of s.events){lastEv=Math.max(lastEv,e.n);log("j","[SCHEDULE] "+e.label);
     if(e.text){log("j",e.text);if(!pcAudio&&state==="IDLE"){const sp=makeSpeaker(performance.now());sp.text(e.text+" ");sp.flush();sp.end()}}}
 }catch(e){$("sSch").textContent="offline"}}
+let ackEl=null;
+function showAck(text){clearAck();ackEl=document.createElement("div");ackEl.className="j ack";ackEl.textContent=text;$("log").append(ackEl);$("log").scrollTop=1e9}
+function clearAck(){if(ackEl){ackEl.remove();ackEl=null}}
 function showLatency(){api("/api/status").then(s=>{const t=s.latency||{};if(!t.route)return;
   const ms=v=>v==null?"n/a":v+" ms";
   $("sLatSrv").textContent=(t.route==="chat"?"chat only":"planner")+" · first text "+ms(t.first_token_ms)+" · total "+ms(t.total_ms)}).catch(()=>{})}

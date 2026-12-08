@@ -41,6 +41,25 @@ class RunTurnRoutingTests(unittest.TestCase):
         self.assertNotIn("text", timings)
         self.assertNotIn("message", timings)
 
+    def test_action_request_is_acknowledged_before_the_planner_runs(self):
+        events = []
+        seen_when_planner_started = []
+
+        def planner(text, emit, ctx):
+            seen_when_planner_started.extend(events)
+            return ""
+        with patch.object(server, "gemini_task_turn", side_effect=planner), \
+             patch.object(server, "groq_stream", side_effect=fake_groq_stream):
+            server.run_turn("open notepad", events.append, {"actions": []})
+        self.assertIn({"t": "ack", "v": "Certainly, one moment."}, seen_when_planner_started)
+
+    def test_greetings_get_no_acknowledgement(self):
+        events = []
+        self.run_turn_with("hello")
+        with patch.object(server, "groq_stream", side_effect=fake_groq_stream):
+            server.run_turn("hello", events.append, {"actions": []})
+        self.assertFalse([e for e in events if e.get("t") == "ack"])
+
     def test_planner_route_records_planner_duration(self):
         self.run_turn_with("open notepad")
         timings = server.last_timings()
