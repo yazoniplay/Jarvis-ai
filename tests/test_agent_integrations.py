@@ -70,6 +70,7 @@ class AgentToolTests(unittest.TestCase):
         finally:
             server._GROQ_KEY_INDEX = original_index
 
+    @unittest.skipUnless(sys.platform.startswith("win"), "app discovery is Windows-only")
     def test_open_app_uses_dynamic_discovery_not_apps_json(self):
         with patch.object(server, "launch_windows_app", return_value={"ok": True, "app_name": "Microsoft Teams"}) as launch:
             result = server.t_app({"name": "Teams"}, {})
