@@ -18,6 +18,7 @@ import urllib.request
 import webbrowser
 
 from safety import check_upload_path, looks_like_path
+from focus import FocusRefused
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("JARVIS_DATA") or os.path.join(ROOT, "data")
@@ -100,6 +101,34 @@ def _browser_find_control(controls, text, role=None):
         except Exception:
             continue
     return None
+
+
+def foreground_app():
+    """The window that has focus now: {"hwnd", "exe", "title"}, or None when it cannot be read."""
+    _windows_only()
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    process = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(1024)
+        if not kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
+            return None
+        exe = os.path.basename(buffer.value).lower()
+    finally:
+        kernel32.CloseHandle(process)
+    length = user32.GetWindowTextLengthW(hwnd)
+    title_buffer = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, title_buffer, length + 1)
+    return {"hwnd": int(hwnd), "exe": exe, "title": title_buffer.value}
 
 
 def browser_action(action, args):
@@ -456,18 +485,29 @@ def desktop_action(action, args):
     raise ValueError("Unsupported desktop action: " + action)
 
 
-def computer_task(steps, visual_inspector=None, step_guard=None, cancel=None, time_limit=TASK_TIME_LIMIT_SECONDS):
+OPENING_ACTIONS = frozenset({"browser_open", "launch_app", "open_url"})
+
+
+def computer_task(steps, visual_inspector=None, step_guard=None, cancel=None, time_limit=TASK_TIME_LIMIT_SECONDS,
+                  focus_guard=None):
     """Run approved desktop/browser steps.
 
     visual_inspector: the server's Gemini vision adapter.
     step_guard(index, action, args): called before each step; raise to stop the task at that step.
     cancel: threading.Event; when set, the task stops before its next step.
     time_limit: seconds after which the task stops before its next step.
+    focus_guard: focus.FocusGuard; input steps are refused unless the plan's window still has focus.
     """
     _windows_only()
     if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
         raise ValueError("A task must contain between 1 and 20 steps.")
     results = []
+    if focus_guard is not None:
+        try:
+            focus_guard.start()
+        except RuntimeError as exc:
+            return {"ok": False, "steps_completed": 0, "failed_step": 1, "failed_action": "focus_check",
+                    "error": str(exc), "results": results}
     deadline = time.monotonic() + time_limit
     for index, step in enumerate(steps, 1):
         if cancel is not None and cancel.is_set():
@@ -484,6 +524,8 @@ def computer_task(steps, visual_inspector=None, step_guard=None, cancel=None, ti
         try:
             if step_guard is not None:
                 step_guard(index, action, args)
+            if focus_guard is not None:
+                focus_guard.check(action)
             if action == "desktop_visual_inspect":
                 if visual_inspector is None:
                     raise RuntimeError("Visual inspection is not configured.")
@@ -511,6 +553,8 @@ def computer_task(steps, visual_inspector=None, step_guard=None, cancel=None, ti
                 value = {"ok": True, "url": url}
             else:
                 raise ValueError("Unsupported task action: " + action)
+            if focus_guard is not None and action in OPENING_ACTIONS:
+                focus_guard.note_opened()  # the window this step opened becomes the plan's window
             results.append({"step": index, "action": action, "result": value})
         except Exception as exc:
             return {"ok": False, "steps_completed": len(results), "failed_step": index,

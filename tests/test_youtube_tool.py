@@ -45,6 +45,7 @@ class YouTubeToolTests(unittest.TestCase):
         steps = run.call_args.args[0]
         self.assertEqual(steps[0]["action"], "browser_open")
         self.assertEqual(run.call_args.kwargs["time_limit"], youtube.UPLOAD_TIME_LIMIT_SECONDS)
+        self.assertIsNotNone(run.call_args.kwargs["focus_guard"])  # the upload must not type into another app
 
     def test_each_upload_asks_for_approval_and_the_dialog_names_the_file_and_title(self):
         seen = []
